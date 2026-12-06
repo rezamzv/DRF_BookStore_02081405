@@ -1,3 +1,6 @@
+from django.shortcuts import get_object_or_404
+from django.db import transaction
+
 from rest_framework import generics, status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -35,10 +38,12 @@ class AddWishlistItemView(APIView):
             user=request.user
         )
 
-        item, item_created = WishlistItem.objects.get_or_create(
-            wishlist=wishlist,
-            book=book
-        )
+        with transaction.atomic():
+            item, item_created = WishlistItem.objects.get_or_create(
+                wishlist=wishlist,
+                book=book
+            )
+
 
         if not item_created:
             return Response(
@@ -57,24 +62,17 @@ class RemoveWishlistItemView(APIView):
     permission_classes = [IsAuthenticated]
 
     def delete(self, request, book_id):
-        try:
-            wishlist = Wishlist.objects.get(user=request.user)
-        except Wishlist.DoesNotExist:
-            return Response(
-                {'error': 'Wishlist not found.'},
-                status=status.HTTP_404_NOT_FOUND
-            )
 
-        try:
-            item = WishlistItem.objects.get(
-                wishlist=wishlist,
-                book_id=book_id
-            )
-        except WishlistItem.DoesNotExist:
-            return Response(
-                {'error': 'Book is not in your wishlist.'},
-                status=status.HTTP_404_NOT_FOUND
-            )
+        wishlist = get_object_or_404(
+            Wishlist,
+            user=request.user
+        )
+
+        item = get_object_or_404(
+            WishlistItem,
+            wishlist=wishlist,
+            book_id=book_id
+        )
 
         item.delete()
 
