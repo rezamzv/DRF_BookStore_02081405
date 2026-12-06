@@ -1,6 +1,6 @@
 
 from rest_framework import serializers
-from .models import Book, Category, Author, Publisher, BookImage
+from .models import Book, Category, Author, Publisher, BookImage, BookEdition
 
 
 class CategorySerializer(serializers.ModelSerializer):
@@ -23,7 +23,28 @@ class AuthorSerializer(serializers.ModelSerializer):
         ]
 
 
+class BookEditionSerializer(serializers.ModelSerializer):
 
+    class Meta:
+        model = BookEdition
+        fields = [
+            'id',
+            'format',
+            'isbn_13',
+            'price',
+            'stock_quantity',
+            'is_available',
+            'created_at',
+        ]
+
+        read_only_fields = ['id', 'created_at']
+
+    def validate_price(self, value):
+        if value <= 0:
+            raise serializers.ValidationError(
+                'Price must be greater than zero.'
+            )
+        return value
 
 class PublisherSerializer(serializers.ModelSerializer):
     class Meta:
@@ -57,6 +78,10 @@ class BookSerializer(serializers.ModelSerializer):
     author = AuthorSerializer(read_only=True)
     publisher = PublisherSerializer(read_only=True)
     images = BookImageSerializer(many=True, read_only=True)
+    editions = BookEditionSerializer(
+    many=True,
+    read_only=True
+)
 
     publisher_id = serializers.PrimaryKeyRelatedField(
         queryset=Publisher.objects.all(),
