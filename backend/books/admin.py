@@ -1,7 +1,7 @@
 
 from django.contrib import admin
 
-from .models import Book, Category, Author, Publisher, BookImage
+from .models import Book, Category, Author, Publisher, BookImage, BookEdition
 
 
 @admin.register(Category)
@@ -71,8 +71,7 @@ class PublisherAdmin(admin.ModelAdmin):
 class BookImageInline(admin.TabularInline):
     model = BookImage
     extra = 1
-    
-inlines = [BookImageInline]
+
 
 @admin.register(BookImage)
 class BookImageAdmin(admin.ModelAdmin):
@@ -85,3 +84,16 @@ class BookImageAdmin(admin.ModelAdmin):
 
     list_filter = ['is_primary']
 
+
+class BookEditionInline(admin.TabularInline):
+    model = BookEdition
+    extra = 1
+
+
+
+
+
+inlines = [
+    BookImageInline,
+    BookEditionInline,
+]
