@@ -27,7 +27,7 @@ class AddressSerializer(serializers.ModelSerializer):
 
     @transaction.atomic
     def create(self, validated_data):
-        user = self.context['request'].user
+        user = validated_data.pop('user', self.context['request'].user)
 
         if validated_data.get('is_default', False):
             Address.objects.filter(
