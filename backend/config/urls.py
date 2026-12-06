@@ -26,6 +26,7 @@ urlpatterns = [
     path('api/accounts/', include('accounts.urls')),
     path('api/books/', include('books.urls')),
     path('api/wishlist/', include('wishlist.urls')),
+    path('api/cart/', include('cart.urls')),
     
     path('__debug__/', include('debug_toolbar.urls')),
 
