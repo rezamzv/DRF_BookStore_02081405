@@ -50,6 +50,8 @@ INSTALLED_APPS = [
     # Local apps
     'accounts',
     'books',
+    'wishlist',
+
 ]
 
 MIDDLEWARE = [
