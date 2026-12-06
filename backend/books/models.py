@@ -31,6 +31,21 @@ class Author(models.Model):
         return f'{self.first_name} {self.last_name}'
 
     
+class Publisher(models.Model):
+    name = models.CharField(max_length=200, unique=True)
+    description = models.TextField(blank=True)
+    website = models.URLField(blank=True)
+    country = models.CharField(max_length=100, blank=True)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['name']
+
+    def __str__(self):
+        return self.name
+
+
 class Book(models.Model):
 
     title = models.CharField(max_length=200)
@@ -41,6 +56,14 @@ class Book(models.Model):
         null=True,
         blank=True
     )
+
+    publisher = models.ForeignKey(
+    Publisher,
+    on_delete=models.PROTECT,
+    related_name='books',
+    null=True,
+    blank=True
+)
     description = models.TextField()
 
     price = models.DecimalField(
@@ -88,4 +111,3 @@ class Book(models.Model):
 
     def __str__(self):
         return self.title
-

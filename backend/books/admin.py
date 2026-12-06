@@ -1,7 +1,7 @@
 
 from django.contrib import admin
 
-from .models import Book, Category, Author
+from .models import Book, Category, Author, Publisher
 
 @admin.register(Category)
 class CategoryAdmin(admin.ModelAdmin):
@@ -58,3 +58,9 @@ class BookAdmin(admin.ModelAdmin):
 class AuthorAdmin(admin.ModelAdmin):
     list_display = ['id', 'first_name', 'last_name']
     search_fields = ['first_name', 'last_name']
+
+
+@admin.register(Publisher)
+class PublisherAdmin(admin.ModelAdmin):
+    list_display = ['id', 'name', 'country', 'website']
+    search_fields = ['name', 'country']

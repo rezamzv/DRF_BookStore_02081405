@@ -1,6 +1,6 @@
 
 from rest_framework import serializers
-from .models import Book, Category, Author
+from .models import Book, Category, Author, Publisher
 
 
 class CategorySerializer(serializers.ModelSerializer):
@@ -23,13 +23,32 @@ class AuthorSerializer(serializers.ModelSerializer):
         ]
 
 
+
+
+class PublisherSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Publisher
+        fields = [
+            'id',
+            'name',
+            'description',
+            'website',
+            'country',
+        ]
+
+        read_only_fields = ['id']
+
+        
 class BookSerializer(serializers.ModelSerializer):
     author = AuthorSerializer(read_only=True)
+    publisher = PublisherSerializer(read_only=True)
 
-    author_id = serializers.PrimaryKeyRelatedField(
-        queryset=Author.objects.all(),
-        source='author',
-        write_only=True
+    publisher_id = serializers.PrimaryKeyRelatedField(
+        queryset=Publisher.objects.all(),
+        source='publisher',
+        write_only=True,
+        required=False,
+        allow_null=True
     )
 
     category = CategorySerializer(read_only=True)
@@ -51,6 +70,8 @@ class BookSerializer(serializers.ModelSerializer):
             'author',
             'author_id',
             'description',
+            'publisher',
+            'publisher_id',
             'price',
             'cover_image',
             'category',
@@ -76,5 +97,3 @@ class BookSerializer(serializers.ModelSerializer):
                 'Price must be greater than zero.'
             )
         return value
-
-
