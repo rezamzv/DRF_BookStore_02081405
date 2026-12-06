@@ -10,6 +10,8 @@ from rest_framework.test import APITestCase
 from books.models import Category, Book, BookEdition
 from cart.models import Cart, CartItem
 from orders.models import Order, OrderItem
+from addresses.models import Address
+from shipping.models import ShippingMethod
 
 
 User = get_user_model()
@@ -60,6 +62,24 @@ class OrderTests(APITestCase):
             quantity=2
         )
 
+        self.address = Address.objects.create(
+            user=self.user,
+            full_name='Test Customer',
+            phone_number='09123456789',
+            address_line_1='Test Street 1',
+            city='Tehran',
+            postal_code='1234567890',
+            country='Iran',
+        )
+
+        self.shipping_method = ShippingMethod.objects.create(
+            name='Standard Shipping',
+            description='Standard delivery',
+            cost=5.00,
+            estimated_days=3,
+            is_active=True,
+        )
+
     def authenticate(self, user):
         self.client.force_authenticate(user=user)
 
@@ -67,7 +87,12 @@ class OrderTests(APITestCase):
         self.authenticate(self.user)
 
         response = self.client.post(
-            reverse('checkout')
+            reverse('checkout'),
+            {
+                'address_id': self.address.id,
+                'shipping_method_id': self.shipping_method.id,
+            }
+            
         )
 
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
@@ -77,7 +102,8 @@ class OrderTests(APITestCase):
         order = Order.objects.get(user=self.user)
 
         self.assertEqual(order.subtotal, Decimal('50.00'))
-        self.assertEqual(order.total, Decimal('50.00'))
+        self.assertEqual(order.shipping_cost, Decimal('5.00'))
+        self.assertEqual(order.total, Decimal('55.00'))
         self.assertEqual(order.status, 'pending')
 
         self.assertFalse(
@@ -89,7 +115,11 @@ class OrderTests(APITestCase):
         self.authenticate(self.user)
 
         response = self.client.post(
-            reverse('checkout')
+            reverse('checkout'),
+            {
+                'address_id': self.address.id,
+                'shipping_method_id': self.shipping_method.id,
+            }
         )
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
@@ -102,7 +132,11 @@ class OrderTests(APITestCase):
         self.authenticate(self.user)
 
         response = self.client.post(
-            reverse('checkout')
+            reverse('checkout'),
+            {
+                'address_id': self.address.id,
+                'shipping_method_id': self.shipping_method.id,
+            }
         )
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
@@ -202,3 +236,27 @@ class OrderTests(APITestCase):
         )
 
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_checkout_calculates_shipping_cost(self):
+        self.client.force_authenticate(user=self.user)
+
+        response = self.client.post(
+            reverse('checkout'),
+            {
+                'address_id': self.address.id,
+                'shipping_method_id': self.shipping_method.id,
+            },
+            format='json'
+        )
+
+        self.assertEqual(response.status_code, 201)
+
+        order = Order.objects.get(user=self.user)
+
+        self.assertEqual(order.subtotal, Decimal('50.00'))
+        self.assertEqual(order.shipping_cost, Decimal('5.00'))
+        self.assertEqual(order.total, Decimal('55.00'))
+        self.assertEqual(
+            order.shipping_method,
+            self.shipping_method
+        )

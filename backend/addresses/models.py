@@ -29,13 +29,7 @@ class Address(models.Model):
 
     class Meta:
         ordering = ['-is_default', '-created_at']
-        constraints = [
-            models.UniqueConstraint(
-                fields=['user'],
-                condition=models.Q(is_default=True),
-                name='one_default_address_per_user'
-            )
-        ]
+
 
     def __str__(self):
         return f'{self.full_name} - {self.city}'

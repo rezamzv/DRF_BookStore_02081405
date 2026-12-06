@@ -29,6 +29,7 @@ urlpatterns = [
     path('api/cart/', include('cart.urls')),
     path('api/orders/', include('orders.urls')),
     path('api/addresses/', include('addresses.urls')),
+    path('api/shipping/', include('shipping.urls')),
     
     path('__debug__/', include('debug_toolbar.urls')),
 
