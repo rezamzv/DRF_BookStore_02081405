@@ -2,7 +2,7 @@ from decimal import Decimal
 
 from django.db import transaction
 from django.shortcuts import get_object_or_404
-from django.db.models import Prefetch
+
 
 from rest_framework import generics
 from rest_framework import status
@@ -11,12 +11,13 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from addresses.models import Address
 from cart.models import Cart, CartItem
 from books.models import BookEdition
-from addresses.models import Address
-
+from shipping.models import ShippingMethod
 from .models import Order, OrderItem
 from .serializers import OrderSerializer, UpdateOrderStatusSerializer
+
 
 class CheckoutView(APIView):
     permission_classes = [IsAuthenticated]
@@ -24,6 +25,7 @@ class CheckoutView(APIView):
     @transaction.atomic
     def post(self, request):
 
+        # Validate shipping address
         address_id = request.data.get('address_id')
 
         if not address_id:
@@ -36,8 +38,24 @@ class CheckoutView(APIView):
             id=address_id,
             user=request.user
         )
+
+        # Validate shipping method
+        shipping_method_id = request.data.get('shipping_method_id')
+
+        if not shipping_method_id:
+            raise ValidationError({
+                'shipping_method_id': 'Please select a shipping method.'
+            })
+
+        shipping_method = get_object_or_404(
+            ShippingMethod,
+            id=shipping_method_id,
+            is_active=True
+        )
+
+        # Retrieve cart
         cart = get_object_or_404(
-            Cart.objects.prefetch_related('items__edition__book'),
+            Cart,
             user=request.user
         )
 
@@ -53,6 +71,7 @@ class CheckoutView(APIView):
                 'cart': 'Your cart is empty.'
             })
 
+        # Lock editions and validate stock
         editions = {
             edition.id: edition
             for edition in BookEdition.objects.select_for_update().filter(
@@ -85,11 +104,14 @@ class CheckoutView(APIView):
 
             subtotal += edition.price * item.quantity
 
-        shipping_cost = Decimal('0.00')
+        # Calculate order totals
+        shipping_cost = shipping_method.cost
         total = subtotal + shipping_cost
 
+        # Create order with shipping snapshots
         order = Order.objects.create(
             user=request.user,
+
             shipping_address=shipping_address,
             shipping_full_name=shipping_address.full_name,
             shipping_phone_number=shipping_address.phone_number,
@@ -99,12 +121,17 @@ class CheckoutView(APIView):
             shipping_state=shipping_address.state,
             shipping_postal_code=shipping_address.postal_code,
             shipping_country=shipping_address.country,
+
+            shipping_method=shipping_method,
+            shipping_method_name=shipping_method.name,
+
             subtotal=subtotal,
             shipping_cost=shipping_cost,
             total=total,
             status='pending'
         )
 
+        # Create order items
         for item in cart_items:
             edition = editions[item.edition_id]
 
@@ -118,6 +145,7 @@ class CheckoutView(APIView):
                 subtotal=edition.price * item.quantity
             )
 
+        # Clear cart
         CartItem.objects.filter(cart=cart).delete()
 
         return Response(
@@ -127,6 +155,7 @@ class CheckoutView(APIView):
             },
             status=status.HTTP_201_CREATED
         )
+
 
 class OrderHistoryView(generics.ListAPIView):
     serializer_class = OrderSerializer
