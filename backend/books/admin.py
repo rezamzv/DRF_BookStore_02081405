@@ -21,10 +21,11 @@ class BookAdmin(admin.ModelAdmin):
         'title',
         'author',
         'category',
+        'publisher',
+        'isbn_13',
         'price',
         'created_by',
         'updated_by',
-        'updated_at',
     ]
 
     list_filter = [

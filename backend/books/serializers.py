@@ -77,6 +77,12 @@ class BookSerializer(serializers.ModelSerializer):
             'category',
             'category_id',
             'published_date',
+            'isbn_10',
+            'isbn_13',
+            'language',
+            'pages',
+            'edition',
+            'publication_date',
             'created_by',
             'updated_by',
             'created_at',
@@ -95,5 +101,12 @@ class BookSerializer(serializers.ModelSerializer):
         if value <= 0:
             raise serializers.ValidationError(
                 'Price must be greater than zero.'
+            )
+        return value
+
+    def validate_pages(self, value):
+        if value is not None and value <= 0:
+            raise serializers.ValidationError(
+                'Page count must be greater than zero.'
             )
         return value
