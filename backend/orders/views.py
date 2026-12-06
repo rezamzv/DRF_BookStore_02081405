@@ -1,0 +1,192 @@
+from decimal import Decimal
+
+from django.db import transaction
+from django.shortcuts import get_object_or_404
+from django.db.models import Prefetch
+
+from rest_framework import generics
+from rest_framework import status
+from rest_framework.exceptions import ValidationError
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from cart.models import Cart, CartItem
+from books.models import BookEdition
+
+from .models import Order, OrderItem
+from .serializers import OrderSerializer, UpdateOrderStatusSerializer
+
+class CheckoutView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    @transaction.atomic
+    def post(self, request):
+
+        cart = get_object_or_404(
+            Cart.objects.prefetch_related('items__edition__book'),
+            user=request.user
+        )
+
+        cart_items = list(
+            CartItem.objects.filter(cart=cart).select_related(
+                'edition',
+                'edition__book'
+            )
+        )
+
+        if not cart_items:
+            raise ValidationError({
+                'cart': 'Your cart is empty.'
+            })
+
+        editions = {
+            edition.id: edition
+            for edition in BookEdition.objects.select_for_update().filter(
+                id__in=[item.edition_id for item in cart_items]
+            )
+        }
+
+        subtotal = Decimal('0.00')
+
+        for item in cart_items:
+            edition = editions.get(item.edition_id)
+
+            if edition is None:
+                raise ValidationError({
+                    'cart': 'An item in your cart no longer exists.'
+                })
+
+            if not edition.is_available:
+                raise ValidationError({
+                    'edition': f'{edition.book.title} is unavailable.'
+                })
+
+            if item.quantity > edition.stock_quantity:
+                raise ValidationError({
+                    'quantity': (
+                        f'Insufficient stock for {edition.book.title}. '
+                        f'Available: {edition.stock_quantity}.'
+                    )
+                })
+
+            subtotal += edition.price * item.quantity
+
+        shipping_cost = Decimal('0.00')
+        total = subtotal + shipping_cost
+
+        order = Order.objects.create(
+            user=request.user,
+            subtotal=subtotal,
+            shipping_cost=shipping_cost,
+            total=total,
+            status='pending'
+        )
+
+        for item in cart_items:
+            edition = editions[item.edition_id]
+
+            OrderItem.objects.create(
+                order=order,
+                edition=edition,
+                book_title=edition.book.title,
+                edition_format=edition.format,
+                unit_price=edition.price,
+                quantity=item.quantity,
+                subtotal=edition.price * item.quantity
+            )
+
+        CartItem.objects.filter(cart=cart).delete()
+
+        return Response(
+            {
+                'message': 'Order created successfully.',
+                'order': OrderSerializer(order).data
+            },
+            status=status.HTTP_201_CREATED
+        )
+
+class OrderHistoryView(generics.ListAPIView):
+    serializer_class = OrderSerializer
+    permission_classes = [IsAuthenticated]
+
+    def get_queryset(self):
+        return (
+            Order.objects
+            .filter(user=self.request.user)
+            .prefetch_related('items')
+        )
+
+class OrderDetailView(generics.RetrieveAPIView):
+    serializer_class = OrderSerializer
+    permission_classes = [IsAuthenticated]
+    lookup_field = 'order_number'
+
+    def get_queryset(self):
+        return (
+            Order.objects
+            .filter(user=self.request.user)
+            .prefetch_related('items')
+        )
+
+class CancelOrderView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    @transaction.atomic
+    def post(self, request, order_number):
+
+        order = get_object_or_404(
+            Order.objects.select_for_update(),
+            user=request.user,
+            order_number=order_number
+        )
+
+        if order.status != 'pending':
+            raise ValidationError({
+                'status': 'Only pending orders can be cancelled.'
+            })
+
+        order.status = 'cancelled'
+        order.save(update_fields=['status', 'updated_at'])
+
+        return Response(
+            {
+                'message': 'Order cancelled successfully.',
+                'order': OrderSerializer(order).data
+            },
+            status=status.HTTP_200_OK
+        )
+
+
+class UpdateOrderStatusView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def patch(self, request, order_number):
+
+        if not request.user.is_staff:
+            return Response(
+                {'detail': 'Staff access required.'},
+                status=status.HTTP_403_FORBIDDEN
+            )
+
+        order = get_object_or_404(
+            Order,
+            order_number=order_number
+        )
+
+        serializer = UpdateOrderStatusSerializer(
+            order,
+            data=request.data,
+            partial=True
+        )
+
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+
+        return Response(
+            {
+                'message': 'Order status updated successfully.',
+                'order': OrderSerializer(order).data
+            },
+            status=status.HTTP_200_OK
+        )
