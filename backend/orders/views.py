@@ -13,6 +13,7 @@ from rest_framework.views import APIView
 
 from cart.models import Cart, CartItem
 from books.models import BookEdition
+from addresses.models import Address
 
 from .models import Order, OrderItem
 from .serializers import OrderSerializer, UpdateOrderStatusSerializer
@@ -23,6 +24,18 @@ class CheckoutView(APIView):
     @transaction.atomic
     def post(self, request):
 
+        address_id = request.data.get('address_id')
+
+        if not address_id:
+            raise ValidationError({
+                'address_id': 'Please select a shipping address.'
+            })
+
+        shipping_address = get_object_or_404(
+            Address,
+            id=address_id,
+            user=request.user
+        )
         cart = get_object_or_404(
             Cart.objects.prefetch_related('items__edition__book'),
             user=request.user
@@ -77,6 +90,15 @@ class CheckoutView(APIView):
 
         order = Order.objects.create(
             user=request.user,
+            shipping_address=shipping_address,
+            shipping_full_name=shipping_address.full_name,
+            shipping_phone_number=shipping_address.phone_number,
+            shipping_address_line_1=shipping_address.address_line_1,
+            shipping_address_line_2=shipping_address.address_line_2,
+            shipping_city=shipping_address.city,
+            shipping_state=shipping_address.state,
+            shipping_postal_code=shipping_address.postal_code,
+            shipping_country=shipping_address.country,
             subtotal=subtotal,
             shipping_cost=shipping_cost,
             total=total,

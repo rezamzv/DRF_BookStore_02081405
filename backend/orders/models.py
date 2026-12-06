@@ -51,8 +51,25 @@ class Order(models.Model):
         default=0
     )
 
+    shipping_address = models.ForeignKey(
+    'addresses.Address',
+    on_delete=models.SET_NULL,
+    null=True,
+    blank=True,
+    related_name='orders'
+    )
+
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+
+    shipping_full_name = models.CharField(max_length=150, blank=True)
+    shipping_phone_number = models.CharField(max_length=20, blank=True)
+    shipping_address_line_1 = models.CharField(max_length=255, blank=True)
+    shipping_address_line_2 = models.CharField(max_length=255, blank=True)
+    shipping_city = models.CharField(max_length=100, blank=True)
+    shipping_state = models.CharField(max_length=100, blank=True)
+    shipping_postal_code = models.CharField(max_length=20, blank=True)
+    shipping_country = models.CharField(max_length=100, blank=True)
 
     class Meta:
         ordering = ['-created_at']

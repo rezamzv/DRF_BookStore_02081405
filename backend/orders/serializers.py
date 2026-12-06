@@ -35,6 +35,15 @@ class OrderSerializer(serializers.ModelSerializer):
             'total',
             'created_at',
             'updated_at',
+
+            'shipping_full_name',
+            'shipping_phone_number',
+            'shipping_address_line_1',
+            'shipping_address_line_2',
+            'shipping_city',
+            'shipping_state',
+            'shipping_postal_code',
+            'shipping_country',
         ]
 
         read_only_fields = fields
