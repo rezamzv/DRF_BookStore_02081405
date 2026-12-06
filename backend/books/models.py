@@ -1,6 +1,7 @@
 
 from django.conf import settings
 from django.db import models
+from django.core.exceptions import ValidationError
 
 
 class Category(models.Model):
@@ -88,6 +89,39 @@ class Book(models.Model):
         null=True
     )
 
+    isbn_10 = models.CharField(
+    max_length=10,
+    unique=True,
+    null=True,
+    blank=True
+)
+
+    isbn_13 = models.CharField(
+        max_length=13,
+        unique=True,
+        null=True,
+        blank=True
+    )
+
+    language = models.CharField(
+        max_length=50,
+        blank=True
+    )
+
+    pages = models.PositiveIntegerField(
+        null=True,
+        blank=True
+    )
+
+    edition = models.CharField(
+        max_length=100,
+        blank=True
+    )
+
+    publication_date = models.DateField(
+        null=True,
+        blank=True
+    )
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
@@ -108,6 +142,21 @@ class Book(models.Model):
 
     class Meta:
         ordering = ['-created_at']
+
+
+    def clean(self):
+        super().clean()
+
+        if self.isbn_10 and len(self.isbn_10) != 10:
+            raise ValidationError({
+                'isbn_10': 'ISBN-10 must contain exactly 10 characters.'
+            })
+
+        if self.isbn_13 and len(self.isbn_13) != 13:
+            raise ValidationError({
+                'isbn_13': 'ISBN-13 must contain exactly 13 characters.'
+            })
+        
 
     def __str__(self):
         return self.title
