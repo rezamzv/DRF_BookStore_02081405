@@ -5,20 +5,62 @@ from rest_framework.permissions import AllowAny
 from .models import Book, Category
 from .serializers import BookSerializer, CategorySerializer
 from .permissions import IsStaffOrReadOnly
-
+from .pagination import BookPagination
 
 # BOOK VIEWS
+from django_filters.rest_framework import DjangoFilterBackend
+from rest_framework import generics, filters
 
 class BookListCreateView(generics.ListCreateAPIView):
 
     queryset = Book.objects.select_related(
         'category',
+        'author',
+        'publisher',
         'created_by',
         'updated_by'
+    ).prefetch_related(
+        'images',
+        'editions'
     )
 
     serializer_class = BookSerializer
     permission_classes = [IsStaffOrReadOnly]
+    pagination_class = BookPagination
+
+    filter_backends = [
+        DjangoFilterBackend,
+        filters.SearchFilter,
+        filters.OrderingFilter,
+    ]
+
+    filterset_fields = {
+        'category__slug': ['exact'],
+        'author__first_name': ['exact', 'icontains'],
+        'author__last_name': ['exact', 'icontains'],
+        'publisher__name': ['exact', 'icontains'],
+        'language': ['exact', 'icontains'],
+        'price': ['exact', 'gte', 'lte'],
+    }
+
+    search_fields = [
+        'title',
+        'description',
+        'author__first_name',
+        'author__last_name',
+        'publisher__name',
+        'isbn_10',
+        'isbn_13',
+    ]
+
+    ordering_fields = [
+        'title',
+        'price',
+        'created_at',
+        'publication_date',
+    ]
+
+    ordering = ['-created_at']
 
     def perform_create(self, serializer):
         serializer.save(created_by=self.request.user)
