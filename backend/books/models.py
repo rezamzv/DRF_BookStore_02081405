@@ -44,7 +44,7 @@ class Publisher(models.Model):
         ordering = ['name']
 
     def __str__(self):
-        return self.name
+        return self.name   
 
 
 class Book(models.Model):
@@ -160,3 +160,33 @@ class Book(models.Model):
 
     def __str__(self):
         return self.title
+
+
+class BookImage(models.Model):
+    book = models.ForeignKey(
+        Book,
+        on_delete=models.CASCADE,
+        related_name='images'
+    )
+
+    image = models.ImageField(
+        upload_to='books/images/'
+    )
+
+    alt_text = models.CharField(
+        max_length=200,
+        blank=True
+    )
+
+    is_primary = models.BooleanField(default=False)
+
+    display_order = models.PositiveIntegerField(default=0)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['display_order', 'id']
+
+    def __str__(self):
+        return f'{self.book.title} - Image {self.id}'
+ 

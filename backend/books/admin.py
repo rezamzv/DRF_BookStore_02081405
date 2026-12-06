@@ -1,7 +1,8 @@
 
 from django.contrib import admin
 
-from .models import Book, Category, Author, Publisher
+from .models import Book, Category, Author, Publisher, BookImage
+
 
 @admin.register(Category)
 class CategoryAdmin(admin.ModelAdmin):
@@ -65,3 +66,22 @@ class AuthorAdmin(admin.ModelAdmin):
 class PublisherAdmin(admin.ModelAdmin):
     list_display = ['id', 'name', 'country', 'website']
     search_fields = ['name', 'country']
+
+
+class BookImageInline(admin.TabularInline):
+    model = BookImage
+    extra = 1
+    
+inlines = [BookImageInline]
+
+@admin.register(BookImage)
+class BookImageAdmin(admin.ModelAdmin):
+    list_display = [
+        'id',
+        'book',
+        'is_primary',
+        'display_order',
+    ]
+
+    list_filter = ['is_primary']
+

@@ -1,6 +1,6 @@
 
 from rest_framework import serializers
-from .models import Book, Category, Author, Publisher
+from .models import Book, Category, Author, Publisher, BookImage
 
 
 class CategorySerializer(serializers.ModelSerializer):
@@ -38,10 +38,25 @@ class PublisherSerializer(serializers.ModelSerializer):
 
         read_only_fields = ['id']
 
+
+class BookImageSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = BookImage
+        fields = [
+            'id',
+            'image',
+            'alt_text',
+            'is_primary',
+            'display_order',
+            'created_at',
+        ]
+        read_only_fields = ['id', 'created_at']
+
         
 class BookSerializer(serializers.ModelSerializer):
     author = AuthorSerializer(read_only=True)
     publisher = PublisherSerializer(read_only=True)
+    images = BookImageSerializer(many=True, read_only=True)
 
     publisher_id = serializers.PrimaryKeyRelatedField(
         queryset=Publisher.objects.all(),
@@ -67,6 +82,7 @@ class BookSerializer(serializers.ModelSerializer):
         fields = [
             'id',
             'title',
+            'images',
             'author',
             'author_id',
             'description',
