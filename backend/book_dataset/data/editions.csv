@@ -1,0 +1,151 @@
+﻿book_title,format,isbn_13,price_irr,stock_quantity,is_available
+Life of Pi,paperback,,2500000,5,True
+The Road,paperback,,2750000,6,True
+Never Let Me Go,paperback,,3000000,7,True
+The Remains of the Day,paperback,,3250000,8,True
+Beloved,paperback,,3500000,9,True
+The Color Purple,paperback,,3750000,10,True
+Things Fall Apart,paperback,,4000000,11,True
+Midnight's Children,paperback,,4250000,12,True
+The Handmaid's Tale,paperback,,4500000,13,True
+The Shadow of the Wind,paperback,,4750000,14,True
+The Alchemist,paperback,,5000000,15,True
+The Old Man and the Sea,paperback,,5250000,16,True
+A Farewell to Arms,paperback,,5500000,17,True
+The Sun Also Rises,paperback,,5750000,18,True
+The God of Small Things,paperback,,6000000,19,True
+The Martian,paperback,,2500000,20,True
+Project Hail Mary,paperback,,2750000,21,True
+The Left Hand of Darkness,paperback,,3000000,22,True
+The Dispossessed,paperback,,3250000,23,True
+Do Androids Dream of Electric Sheep?,paperback,,3500000,24,True
+Pride and Prejudice,paperback,,3750000,25,True
+Sense and Sensibility,paperback,,4000000,26,True
+Emma,paperback,,4250000,27,True
+Persuasion,paperback,,4500000,28,True
+Jane Eyre,paperback,,4750000,29,True
+Wuthering Heights,paperback,,5000000,30,True
+Great Expectations,paperback,,5250000,5,True
+A Tale of Two Cities,paperback,,5500000,6,True
+Oliver Twist,paperback,,5750000,7,True
+David Copperfield,paperback,,6000000,8,True
+The Scarlet Letter,paperback,,2500000,9,True
+Moby-Dick,paperback,,2750000,10,True
+The Adventures of Huckleberry Finn,paperback,,3000000,11,True
+The Adventures of Tom Sawyer,paperback,,3250000,12,True
+Frankenstein,paperback,,3500000,13,True
+Dracula,paperback,,3750000,14,True
+The Picture of Dorian Gray,paperback,,4000000,15,True
+The Count of Monte Cristo,paperback,,4250000,16,True
+Les Misérables,paperback,,4500000,17,True
+The Three Musketeers,paperback,,4750000,18,True
+The Brothers Karamazov,paperback,,5000000,19,True
+Crime and Punishment,paperback,,5250000,20,True
+The Idiot,paperback,,5500000,21,True
+War and Peace,paperback,,5750000,22,True
+Anna Karenina,paperback,,6000000,23,True
+Fathers and Sons,paperback,,2500000,24,True
+The Master and Margarita,paperback,,2750000,25,True
+The Metamorphosis,paperback,,3000000,26,True
+The Trial,paperback,,3250000,27,True
+The Stranger,paperback,,3500000,28,True
+The Great Gatsby,paperback,,3750000,29,True
+To Kill a Mockingbird,paperback,,4000000,30,True
+1984,paperback,,4250000,5,True
+Animal Farm,paperback,,4500000,6,True
+Brave New World,paperback,,4750000,7,True
+Fahrenheit 451,paperback,,5000000,8,True
+The Catcher in the Rye,paperback,,5250000,9,True
+Lord of the Flies,paperback,,5500000,10,True
+Of Mice and Men,paperback,,5750000,11,True
+The Grapes of Wrath,paperback,,6000000,12,True
+One Hundred Years of Solitude,paperback,,2500000,13,True
+Love in the Time of Cholera,paperback,,2750000,14,True
+The Kite Runner,paperback,,3000000,15,True
+A Thousand Splendid Suns,paperback,,3250000,16,True
+The Book Thief,paperback,,3500000,17,True
+The Hobbit,paperback,,3750000,18,True
+The Fellowship of the Ring,paperback,,4000000,19,True
+The Two Towers,paperback,,4250000,20,True
+The Return of the King,paperback,,4500000,21,True
+A Game of Thrones,paperback,,4750000,22,True
+A Clash of Kings,paperback,,5000000,23,True
+A Storm of Swords,paperback,,5250000,24,True
+The Name of the Wind,paperback,,5500000,25,True
+The Wise Man's Fear,paperback,,5750000,26,True
+"The Lion, the Witch and the Wardrobe",paperback,,6000000,27,True
+The Last Battle,paperback,,2500000,28,True
+Dune,paperback,,2750000,29,True
+Dune Messiah,paperback,,3000000,30,True
+Foundation,paperback,,3250000,5,True
+"I, Robot",paperback,,3500000,6,True
+The Origins of Totalitarianism,paperback,,3750000,7,True
+The Human Condition,paperback,,4000000,8,True
+The Clash of Civilizations and the Remaking of World Order,paperback,,4250000,9,True
+The End of History and the Last Man,paperback,,4500000,10,True
+The Prince,paperback,,4750000,11,True
+Leviathan,paperback,,5000000,12,True
+Two Treatises of Government,paperback,,5250000,13,True
+The Social Contract,paperback,,5500000,14,True
+The Republic,paperback,,5750000,15,True
+Politics,paperback,,6000000,16,True
+The Communist Manifesto,paperback,,2500000,17,True
+The Wretched of the Earth,paperback,,2750000,18,True
+Orientalism,paperback,,3000000,19,True
+Imagined Communities,paperback,,3250000,20,True
+Diplomacy,paperback,,3500000,21,True
+Meditations,paperback,,3750000,22,True
+Nicomachean Ethics,paperback,,4000000,23,True
+Critique of Pure Reason,paperback,,4250000,24,True
+Beyond Good and Evil,paperback,,4500000,25,True
+Thus Spoke Zarathustra,paperback,,4750000,26,True
+The Myth of Sisyphus,paperback,,5000000,27,True
+Being and Nothingness,paperback,,5250000,28,True
+A Theory of Justice,paperback,,5500000,29,True
+The Open Society and Its Enemies,paperback,,5750000,30,True
+The Protestant Ethic and the Spirit of Capitalism,paperback,,6000000,5,True
+The Sociological Imagination,paperback,,2500000,6,True
+The Presentation of Self in Everyday Life,paperback,,2750000,7,True
+The Interpretation of Cultures,paperback,,3000000,8,True
+The Structure of Scientific Revolutions,paperback,,3250000,9,True
+The Feminine Mystique,paperback,,3500000,10,True
+Man's Search for Meaning,paperback,,3750000,11,True
+"Thinking, Fast and Slow",paperback,,4000000,12,True
+Influence: The Psychology of Persuasion,paperback,,4250000,13,True
+The Power of Habit,paperback,,4500000,14,True
+Atomic Habits,paperback,,4750000,15,True
+Quiet,paperback,,5000000,16,True
+Emotional Intelligence,paperback,,5250000,17,True
+The Interpretation of Dreams,paperback,,5500000,18,True
+The Man Who Mistook His Wife for a Hat,paperback,,5750000,19,True
+Flow: The Psychology of Optimal Experience,paperback,,6000000,20,True
+A Brief History of Time,paperback,,2500000,21,True
+Cosmos,paperback,,2750000,22,True
+The Selfish Gene,paperback,,3000000,23,True
+The Origin of Species,paperback,,3250000,24,True
+The Double Helix,paperback,,3500000,25,True
+Silent Spring,paperback,,3750000,26,True
+The Gene: An Intimate History,paperback,,4000000,27,True
+The Emperor of All Maladies,paperback,,4250000,28,True
+"Gödel, Escher, Bach",paperback,,4500000,29,True
+The Code Book,paperback,,4750000,30,True
+Capital in the Twenty-First Century,paperback,,5000000,5,True
+"The General Theory of Employment, Interest and Money",paperback,,5250000,6,True
+The Road to Serfdom,paperback,,5500000,7,True
+Freakonomics,paperback,,5750000,8,True
+The Black Swan,paperback,,6000000,9,True
+The Innovator's Dilemma,paperback,,2500000,10,True
+Good to Great,paperback,,2750000,11,True
+The Lean Startup,paperback,,3000000,12,True
+The Intelligent Investor,paperback,,3250000,13,True
+A Random Walk Down Wall Street,paperback,,3500000,14,True
+Alice's Adventures in Wonderland,paperback,,3750000,15,True
+The Little Prince,paperback,,4000000,16,True
+Charlotte's Web,paperback,,4250000,17,True
+Matilda,paperback,,4500000,18,True
+Charlie and the Chocolate Factory,paperback,,4750000,19,True
+The Secret Garden,paperback,,5000000,20,True
+Anne of Green Gables,paperback,,5250000,21,True
+The Wonderful Wizard of Oz,paperback,,5500000,22,True
+The Giver,paperback,,5750000,23,True
+The Hunger Games,paperback,,6000000,24,True

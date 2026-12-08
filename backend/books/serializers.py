@@ -123,6 +123,7 @@ class BookSerializer(serializers.ModelSerializer):
             'language',
             'pages',
             'edition',
+            'editions',
             'publication_date',
             'created_by',
             'updated_by',
