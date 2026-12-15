@@ -1,5 +1,8 @@
 
 from decimal import Decimal
+from unittest.mock import patch
+
+import requests
 
 from django.contrib.auth import get_user_model
 from django.urls import reverse
@@ -9,7 +12,6 @@ from rest_framework.test import APITestCase
 
 from orders.models import Order
 from payments.models import Payment
-
 
 User = get_user_model()
 
@@ -45,6 +47,23 @@ class PaymentTests(APITestCase):
 
         self.initiate_url = reverse("payment-initiate")
         self.history_url = reverse("payment-history")
+        self.callback_url = reverse("payment-callback")
+
+        self.authority = "A000000000000000000000000000123456"
+
+        self.request_patcher = patch(
+            "payments.views.ZarinPalGateway.request_payment",
+            return_value={
+                "data": {
+                    "code": 100,
+                    "authority": self.authority,
+                },
+                "errors": [],
+            },
+        )
+
+        self.mock_request_payment = self.request_patcher.start()
+        self.addCleanup(self.request_patcher.stop)
 
     def initiate_payment(self, order=None):
         if order is None:
@@ -59,89 +78,88 @@ class PaymentTests(APITestCase):
             format="json",
         )
 
-    # 1. Initiate payment successfully
+    def callback(self, authority=None, payment_status="OK"):
+        if authority is None:
+            authority = self.authority
+
+        return self.client.get(
+            self.callback_url,
+            {
+                "Authority": authority,
+                "Status": payment_status,
+            },
+        )
+
+    # -------------------------
+    # Initiation tests
+    # -------------------------
 
     def test_initiate_payment(self):
         response = self.initiate_payment()
 
         self.assertEqual(
             response.status_code,
-            status.HTTP_201_CREATED,
+            status.HTTP_201_CREATED
         )
 
-        self.assertEqual(
-            Payment.objects.filter(order=self.order).count(),
-            1,
-        )
+        payment = Payment.objects.get(order=self.order)
 
-        self.assertEqual(
-            response.data["provider"],
-            "zarinpal",
-        )
+        self.assertEqual(payment.provider, "zarinpal")
+        self.assertEqual(payment.status, "pending")
+        self.assertEqual(payment.authority, self.authority)
 
-        self.assertEqual(
-            response.data["status"],
-            "pending",
-        )
-
-    # 2. Payment amount must come from the order
+        self.assertIn("payment_url", response.data)
+        self.assertIn(self.authority, response.data["payment_url"])
 
     def test_payment_amount_comes_from_order(self):
         response = self.initiate_payment()
 
         self.assertEqual(
             response.status_code,
-            status.HTTP_201_CREATED,
+            status.HTTP_201_CREATED
         )
 
         payment = Payment.objects.get(order=self.order)
 
-        self.assertEqual(
-            payment.amount,
-            self.order.total,
-        )
+        self.assertEqual(payment.amount, self.order.total)
 
-    # 3. Duplicate request returns existing pending payment
-
-    def test_duplicate_payment_returns_existing_pending_payment(self):
+    def test_duplicate_payment_returns_existing_payment(self):
         first_response = self.initiate_payment()
         second_response = self.initiate_payment()
 
         self.assertEqual(
             first_response.status_code,
-            status.HTTP_201_CREATED,
+            status.HTTP_201_CREATED
         )
 
         self.assertEqual(
             second_response.status_code,
-            status.HTTP_200_OK,
+            status.HTTP_200_OK
         )
 
         self.assertEqual(
             first_response.data["id"],
-            second_response.data["id"],
+            second_response.data["id"]
         )
 
         self.assertEqual(
             Payment.objects.filter(order=self.order).count(),
-            1,
+            1
         )
 
-    # 4. Cannot initiate payment for another user's order
+        self.assertEqual(self.mock_request_payment.call_count, 1)
 
     def test_cannot_pay_for_another_users_order(self):
         response = self.initiate_payment(self.other_order)
 
         self.assertEqual(
             response.status_code,
-            status.HTTP_404_NOT_FOUND,
+            status.HTTP_404_NOT_FOUND
         )
 
         self.assertFalse(
             Payment.objects.filter(order=self.other_order).exists()
         )
-
-    # 5. Cannot pay for a cancelled order
 
     def test_cannot_pay_for_cancelled_order(self):
         self.order.status = "cancelled"
@@ -151,10 +169,8 @@ class PaymentTests(APITestCase):
 
         self.assertEqual(
             response.status_code,
-            status.HTTP_400_BAD_REQUEST,
+            status.HTTP_400_BAD_REQUEST
         )
-
-    # 6. Cannot pay for an already paid order
 
     def test_cannot_pay_for_already_paid_order(self):
         Payment.objects.create(
@@ -168,10 +184,196 @@ class PaymentTests(APITestCase):
 
         self.assertEqual(
             response.status_code,
-            status.HTTP_409_CONFLICT,
+            status.HTTP_409_CONFLICT
         )
 
-    # 7. Payment history only contains current user's payments
+    def test_gateway_rejection_marks_payment_failed(self):
+        self.mock_request_payment.return_value = {
+            "data": {
+                "code": -9,
+            },
+            "errors": [],
+        }
+
+        response = self.initiate_payment()
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_502_BAD_GATEWAY
+        )
+
+        payment = Payment.objects.get(order=self.order)
+
+        self.assertEqual(payment.status, "failed")
+
+    def test_gateway_connection_error(self):
+        self.mock_request_payment.side_effect = requests.RequestException
+
+        response = self.initiate_payment()
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_502_BAD_GATEWAY
+        )
+
+        payment = Payment.objects.get(order=self.order)
+
+        self.assertEqual(payment.status, "failed")
+
+    # -------------------------
+    # Callback tests
+    # -------------------------
+
+    def create_pending_payment(self):
+        return Payment.objects.create(
+            order=self.order,
+            provider="zarinpal",
+            amount=self.order.total,
+            authority=self.authority,
+            status="pending",
+        )
+
+    @patch("payments.views.ZarinPalGateway.verify_payment")
+    def test_successful_payment_callback(self, mock_verify):
+        payment = self.create_pending_payment()
+
+        mock_verify.return_value = {
+            "data": {
+                "code": 100,
+                "ref_id": 123456789,
+            },
+            "errors": [],
+        }
+
+        response = self.callback()
+
+        payment.refresh_from_db()
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_200_OK
+        )
+
+        self.assertEqual(payment.status, "succeeded")
+        self.assertEqual(payment.transaction_id, "123456789")
+        self.assertIsNotNone(payment.paid_at)
+
+        mock_verify.assert_called_once()
+
+    @patch("payments.views.ZarinPalGateway.verify_payment")
+    def test_already_verified_payment_callback(self, mock_verify):
+        payment = self.create_pending_payment()
+
+        mock_verify.return_value = {
+            "data": {
+                "code": 101,
+                "ref_id": 987654321,
+            },
+            "errors": [],
+        }
+
+        response = self.callback()
+
+        payment.refresh_from_db()
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_200_OK
+        )
+
+        self.assertEqual(payment.status, "succeeded")
+        self.assertEqual(payment.transaction_id, "987654321")
+
+    @patch("payments.views.ZarinPalGateway.verify_payment")
+    def test_cancelled_payment_callback(self, mock_verify):
+        payment = self.create_pending_payment()
+
+        response = self.callback(payment_status="NOK")
+
+        payment.refresh_from_db()
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST
+        )
+
+        self.assertEqual(payment.status, "cancelled")
+        mock_verify.assert_not_called()
+
+    @patch("payments.views.ZarinPalGateway.verify_payment")
+    def test_failed_payment_verification(self, mock_verify):
+        payment = self.create_pending_payment()
+
+        mock_verify.return_value = {
+            "data": {
+                "code": -51,
+            },
+            "errors": [],
+        }
+
+        response = self.callback()
+
+        payment.refresh_from_db()
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST
+        )
+
+        self.assertEqual(payment.status, "failed")
+
+    @patch("payments.views.ZarinPalGateway.verify_payment")
+    def test_verification_connection_error(self, mock_verify):
+        payment = self.create_pending_payment()
+
+        mock_verify.side_effect = requests.RequestException
+
+        response = self.callback()
+
+        payment.refresh_from_db()
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_502_BAD_GATEWAY
+        )
+
+        self.assertEqual(payment.status, "pending")
+
+    @patch("payments.views.ZarinPalGateway.verify_payment")
+    def test_successful_callback_is_idempotent(self, mock_verify):
+        payment = self.create_pending_payment()
+
+        payment.status = "succeeded"
+        payment.transaction_id = "123456789"
+        payment.save()
+
+        response = self.callback()
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_200_OK
+        )
+
+        self.assertEqual(
+            response.data["transaction_id"],
+            "123456789"
+        )
+
+        mock_verify.assert_not_called()
+
+    def test_callback_with_unknown_authority(self):
+        response = self.callback(
+            authority="UNKNOWN_AUTHORITY"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_404_NOT_FOUND
+        )
+
+    # -------------------------
+    # History and detail tests
+    # -------------------------
 
     def test_payment_history(self):
         Payment.objects.create(
@@ -190,19 +392,13 @@ class PaymentTests(APITestCase):
 
         self.assertEqual(
             response.status_code,
-            status.HTTP_200_OK,
+            status.HTTP_200_OK
         )
 
         results = response.data["results"]
 
         self.assertEqual(len(results), 1)
-
-        self.assertEqual(
-            results[0]["order"],
-            self.order.id,
-        )
-
-    # 8. Retrieve payment details
+        self.assertEqual(results[0]["order"], self.order.id)
 
     def test_payment_detail(self):
         payment = Payment.objects.create(
@@ -213,22 +409,20 @@ class PaymentTests(APITestCase):
 
         url = reverse(
             "payment-detail",
-            kwargs={"reference": payment.reference},
+            kwargs={"reference": payment.reference}
         )
 
         response = self.client.get(url)
 
         self.assertEqual(
             response.status_code,
-            status.HTTP_200_OK,
+            status.HTTP_200_OK
         )
 
         self.assertEqual(
             response.data["reference"],
-            str(payment.reference),
+            str(payment.reference)
         )
-
-    # 9. Cannot retrieve another user's payment
 
     def test_cannot_retrieve_another_users_payment(self):
         payment = Payment.objects.create(
@@ -239,17 +433,15 @@ class PaymentTests(APITestCase):
 
         url = reverse(
             "payment-detail",
-            kwargs={"reference": payment.reference},
+            kwargs={"reference": payment.reference}
         )
 
         response = self.client.get(url)
 
         self.assertEqual(
             response.status_code,
-            status.HTTP_404_NOT_FOUND,
+            status.HTTP_404_NOT_FOUND
         )
-
-    # 10. Unauthenticated users cannot access payment endpoints
 
     def test_unauthenticated_user_cannot_initiate_payment(self):
         self.client.force_authenticate(user=None)
@@ -258,6 +450,5 @@ class PaymentTests(APITestCase):
 
         self.assertEqual(
             response.status_code,
-            status.HTTP_401_UNAUTHORIZED,
+            status.HTTP_401_UNAUTHORIZED
         )
-
