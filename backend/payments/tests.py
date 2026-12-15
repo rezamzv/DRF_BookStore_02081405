@@ -680,3 +680,20 @@ class PaymentTests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(payment.status, 'succeeded')
         self.assertEqual(edition.stock_quantity, 8)
+
+
+    def test_cannot_initiate_payment_for_expired_order(self):
+        self.order.reservation_expires_at = (
+            timezone.now() - timedelta(minutes=1)
+        )
+        self.order.save(update_fields=['reservation_expires_at'])
+
+        response = self.initiate_payment()
+
+        self.assertEqual(response.status_code, status.HTTP_410_GONE)
+
+        self.assertFalse(
+            Payment.objects.filter(order=self.order).exists()
+        )
+
+        self.mock_request_payment.assert_not_called()

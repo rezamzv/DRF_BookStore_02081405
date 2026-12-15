@@ -1,15 +1,19 @@
+from datetime import timedelta
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
+from django.core.management import call_command
 from django.urls import reverse
+from django.utils import timezone
 
 from rest_framework import status
 from rest_framework.test import APITestCase
 
+from addresses.models import Address
 from books.models import Category, Book, BookEdition
 from cart.models import Cart, CartItem
 from orders.models import Order, OrderItem
-from addresses.models import Address
+from payments.models import Payment
 from shipping.models import ShippingMethod
 
 
@@ -411,6 +415,129 @@ class OrderTests(APITestCase):
             response.status_code,
             status.HTTP_400_BAD_REQUEST,
         )
+
+        order.refresh_from_db()
+        self.edition.refresh_from_db()
+
+        self.assertEqual(order.status, 'pending')
+        self.assertTrue(order.stock_deducted)
+        self.assertEqual(self.edition.stock_quantity, 8)
+
+    def test_checkout_sets_reservation_expiration(self):
+        self.authenticate(self.user)
+
+        before_checkout = timezone.now()
+
+        response = self.client.post(
+            reverse('checkout'),
+            {
+                'address_id': self.address.id,
+                'shipping_method_id': self.shipping_method.id,
+            },
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+
+        order = Order.objects.get(user=self.user)
+
+        self.assertIsNotNone(order.reservation_expires_at)
+
+        expected_min = before_checkout + timedelta(minutes=30)
+        expected_max = timezone.now() + timedelta(minutes=30)
+
+        self.assertGreaterEqual(
+            order.reservation_expires_at,
+            expected_min,
+        )
+        self.assertLessEqual(
+            order.reservation_expires_at,
+            expected_max,
+        )
+
+
+    def test_expired_order_restores_stock(self):
+        self.authenticate(self.user)
+
+        response = self.client.post(
+            reverse('checkout'),
+            {
+                'address_id': self.address.id,
+                'shipping_method_id': self.shipping_method.id,
+            },
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+
+        order = Order.objects.get(user=self.user)
+
+        Order.objects.filter(pk=order.pk).update(
+            reservation_expires_at=timezone.now() - timedelta(minutes=1)
+        )
+
+        call_command('expire_order_reservations')
+
+        order.refresh_from_db()
+        self.edition.refresh_from_db()
+
+        self.assertEqual(order.status, 'cancelled')
+        self.assertFalse(order.stock_deducted)
+        self.assertEqual(self.edition.stock_quantity, 10)
+
+
+    def test_expiring_order_twice_does_not_restore_stock_twice(self):
+        self.authenticate(self.user)
+
+        self.client.post(
+            reverse('checkout'),
+            {
+                'address_id': self.address.id,
+                'shipping_method_id': self.shipping_method.id,
+            },
+        )
+
+        order = Order.objects.get(user=self.user)
+
+        Order.objects.filter(pk=order.pk).update(
+            reservation_expires_at=timezone.now() - timedelta(minutes=1)
+        )
+
+        call_command('expire_order_reservations')
+        call_command('expire_order_reservations')
+
+        order.refresh_from_db()
+        self.edition.refresh_from_db()
+
+        self.assertEqual(order.status, 'cancelled')
+        self.assertFalse(order.stock_deducted)
+        self.assertEqual(self.edition.stock_quantity, 10)
+
+
+    def test_expiration_skips_order_with_active_payment(self):
+        self.authenticate(self.user)
+
+        self.client.post(
+            reverse('checkout'),
+            {
+                'address_id': self.address.id,
+                'shipping_method_id': self.shipping_method.id,
+            },
+        )
+
+        order = Order.objects.get(user=self.user)
+
+        Order.objects.filter(pk=order.pk).update(
+            reservation_expires_at=timezone.now() - timedelta(minutes=1)
+        )
+
+        Payment.objects.create(
+            order=order,
+            provider='zarinpal',
+            amount=order.total,
+            authority='A000000000000000000000000000123456',
+            status='pending',
+        )
+
+        call_command('expire_order_reservations')
 
         order.refresh_from_db()
         self.edition.refresh_from_db()

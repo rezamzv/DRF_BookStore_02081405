@@ -48,6 +48,20 @@ class InitiatePaymentView(APIView):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
+        if (
+            order.reservation_expires_at is not None
+            and order.reservation_expires_at <= timezone.now()
+        ):
+            return Response(
+                {
+                    'detail': (
+                        'The order reservation has expired. '
+                        'Please create a new order.'
+                    )
+                },
+                status=status.HTTP_410_GONE,
+            )
+
         if order.payments.filter(status='succeeded').exists():
             return Response(
                 {'detail': 'This order has already been paid.'},
