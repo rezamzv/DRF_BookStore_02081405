@@ -1,22 +1,23 @@
 import requests
+from datetime import timedelta
 
 from django.utils import timezone
 from django.db import transaction
-from django.urls import reverse
 from django.shortcuts import get_object_or_404
+from django.urls import reverse
+from django.utils import timezone
 
-from rest_framework import status
+from rest_framework import status, generics
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
-from rest_framework import generics
 from rest_framework.permissions import AllowAny
 
 
 from orders.models import Order
 from .zarinpal import ZarinPalGateway
 from .models import Payment
-from .zarinpal import ZarinPalGateway
+
 from .serializers import (
     InitiatePaymentSerializer,
     PaymentSerializer,
@@ -147,13 +148,16 @@ class InitiatePaymentView(APIView):
         )
 
 
+
 class ZarinPalCallbackView(APIView):
     permission_classes = [AllowAny]
     authentication_classes = []
 
+    VERIFICATION_TIMEOUT = timedelta(minutes=10)
+
     def get(self, request):
         authority = request.query_params.get('Authority')
-        payment_status = request.query_params.get('Status')
+        gateway_status = request.query_params.get('Status')
 
         if not authority:
             return Response(
@@ -161,36 +165,69 @@ class ZarinPalCallbackView(APIView):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-        payment = get_object_or_404(
-            Payment,
-            authority=authority,
-            provider='zarinpal',
-        )
+        with transaction.atomic():
+            payment = get_object_or_404(
+                Payment.objects.select_for_update().select_related('order'),
+                authority=authority,
+                provider='zarinpal',
+            )
 
-        if payment.status == 'succeeded':
-            return Response({
-                'detail': 'Payment already verified.',
-                'transaction_id': payment.transaction_id,
-            })
+            if payment.status == 'succeeded':
+                return Response({
+                    'detail': 'Payment already verified.',
+                    'transaction_id': payment.transaction_id,
+                    'status': payment.status,
+                })
 
-        if payment_status != 'OK':
-            payment.status = 'cancelled'
+            if payment.status == 'processing':
+                timeout = timezone.now() - self.VERIFICATION_TIMEOUT
+
+                if payment.updated_at >= timeout:
+                    return Response(
+                        {'detail': 'Payment verification is already in progress.'},
+                        status=status.HTTP_202_ACCEPTED
+                    )
+
+                # Recover an abandoned verification attempt.
+                payment.status = 'pending'
+
+            if payment.status != 'pending':
+                return Response(
+                    {'detail': 'This payment cannot be verified.'},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            if gateway_status != 'OK':
+                payment.status = 'cancelled'
+                payment.save(update_fields=['status', 'updated_at'])
+
+                return Response(
+                    {'detail': 'Payment was cancelled or unsuccessful.'},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            payment.status = 'processing'
             payment.save(update_fields=['status', 'updated_at'])
 
-            return Response(
-                {'detail': 'Payment was cancelled or unsuccessful.'},
-                status=status.HTTP_400_BAD_REQUEST
-            )
+            payment_id = payment.id
+            payment_amount = payment.amount
 
         gateway = ZarinPalGateway()
 
         try:
             gateway_response = gateway.verify_payment(
-                amount=payment.amount,
+                amount=payment_amount,
                 authority=authority,
             )
-
         except requests.RequestException:
+            Payment.objects.filter(
+                id=payment_id,
+                status='processing',
+            ).update(
+                status='pending',
+                updated_at=timezone.now(),
+            )
+
             return Response(
                 {'detail': 'Could not verify payment with ZarinPal.'},
                 status=status.HTTP_502_BAD_GATEWAY
@@ -198,44 +235,66 @@ class ZarinPalCallbackView(APIView):
 
         data = gateway_response.get('data', {})
         code = data.get('code')
+        ref_id = data.get('ref_id')
 
-        if code in [100, 101]:
-            payment.status = 'succeeded'
-            payment.transaction_id = str(data['ref_id'])
-            payment.paid_at = timezone.now()
+        with transaction.atomic():
+            payment = Payment.objects.select_for_update().select_related(
+                'order'
+            ).get(id=payment_id)
+
+            if payment.status == 'succeeded':
+                return Response({
+                    'detail': 'Payment already verified.',
+                    'transaction_id': payment.transaction_id,
+                    'status': payment.status,
+                })
+
+            if payment.status != 'processing':
+                return Response(
+                    {'detail': 'Payment status changed during verification.'},
+                    status=status.HTTP_409_CONFLICT
+                )
+
+            if code in [100, 101] and ref_id is not None:
+                payment.status = 'succeeded'
+                payment.transaction_id = str(ref_id)
+                payment.paid_at = timezone.now()
+                payment.gateway_response = gateway_response
+
+                payment.save(update_fields=[
+                    'status',
+                    'transaction_id',
+                    'paid_at',
+                    'gateway_response',
+                    'updated_at',
+                ])
+
+                order = payment.order
+
+                if order.status == 'pending':
+                    order.status = 'processing'
+                    order.save(update_fields=['status'])
+
+                return Response({
+                    'detail': 'Payment successfully verified.',
+                    'transaction_id': payment.transaction_id,
+                    'amount': str(payment.amount),
+                    'status': payment.status,
+                    'order_status': order.status,
+                })
+
+            payment.status = 'failed'
             payment.gateway_response = gateway_response
-
             payment.save(update_fields=[
                 'status',
-                'transaction_id',
-                'paid_at',
                 'gateway_response',
                 'updated_at',
             ])
 
-            return Response({
-                'detail': 'Payment successfully verified.',
-                'transaction_id': payment.transaction_id,
-                'amount': str(payment.amount),
-                'status': payment.status,
-            })
-
-        payment.status = 'failed'
-        payment.gateway_response = gateway_response
-
-        payment.save(update_fields=[
-            'status',
-            'gateway_response',
-            'updated_at',
-        ])
-
-        return Response(
-            {
-                'detail': 'Payment verification failed.',
-                'gateway_response': gateway_response,
-            },
-            status=status.HTTP_400_BAD_REQUEST
-        )
+            return Response(
+                {'detail': 'Payment verification failed.'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
 
 
 class PaymentHistoryView(generics.ListAPIView):
