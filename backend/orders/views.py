@@ -1,9 +1,8 @@
-
-from collections import defaultdict
 from decimal import Decimal
-
+from datetime import timedelta
 from django.db import transaction
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 
 from rest_framework import generics, status
 from rest_framework.exceptions import ValidationError
@@ -18,6 +17,7 @@ from shipping.models import ShippingMethod
 
 from .models import Order, OrderItem
 from .serializers import OrderSerializer, UpdateOrderStatusSerializer
+from .services import restore_order_stock
 
 
 def _check_order_can_be_cancelled(order):
@@ -35,41 +35,6 @@ def _check_order_can_be_cancelled(order):
         })
 
 
-def _restore_order_stock(order):
-    """
-    Restore inventory once, only if this order previously deducted stock.
-    The caller must be inside transaction.atomic() and hold the order lock.
-    """
-    if not order.stock_deducted:
-        return
-
-    quantities = defaultdict(int)
-
-    for edition_id, quantity in order.items.values_list(
-        'edition_id',
-        'quantity',
-    ):
-        quantities[edition_id] += quantity
-
-    editions = {
-        edition.id: edition
-        for edition in BookEdition.objects.select_for_update()
-        .filter(id__in=quantities.keys())
-        .order_by('id')
-    }
-
-    if len(editions) != len(quantities):
-        raise ValidationError({
-            'inventory': 'An edition belonging to this order could not be found.'
-        })
-
-    for edition_id, quantity in quantities.items():
-        edition = editions[edition_id]
-        edition.stock_quantity += quantity
-        edition.save(update_fields=['stock_quantity'])
-
-    order.stock_deducted = False
-    order.save(update_fields=['stock_deducted', 'updated_at'])
 
 
 class CheckoutView(APIView):
@@ -173,10 +138,10 @@ class CheckoutView(APIView):
             shipping_state=shipping_address.state,
             shipping_postal_code=shipping_address.postal_code,
             shipping_country=shipping_address.country,
-
             shipping_method=shipping_method,
             shipping_method_name=shipping_method.name,
-
+            
+            reservation_expires_at=timezone.now() + timedelta(minutes=30),
             subtotal=subtotal,
             shipping_cost=shipping_cost,
             total=total,

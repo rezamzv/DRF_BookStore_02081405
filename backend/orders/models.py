@@ -3,7 +3,7 @@ import uuid
 
 from django.conf import settings
 from django.db import models
-
+from django.utils import timezone
 
 class Order(models.Model):
 
@@ -34,7 +34,13 @@ class Order(models.Model):
     )
 
     stock_deducted = models.BooleanField(default=False)
-
+    
+    reservation_expires_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        db_index=True,
+    )
+    
     subtotal = models.DecimalField(
         max_digits=12,
         decimal_places=2,
