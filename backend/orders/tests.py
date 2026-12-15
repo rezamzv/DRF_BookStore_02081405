@@ -1,4 +1,3 @@
-
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
@@ -105,6 +104,11 @@ class OrderTests(APITestCase):
         self.assertEqual(order.shipping_cost, Decimal('5.00'))
         self.assertEqual(order.total, Decimal('55.00'))
         self.assertEqual(order.status, 'pending')
+
+        self.assertTrue(order.stock_deducted)
+
+        self.edition.refresh_from_db()
+        self.assertEqual(self.edition.stock_quantity, 8)
 
         self.assertFalse(
             CartItem.objects.filter(cart=self.cart).exists()
@@ -260,3 +264,157 @@ class OrderTests(APITestCase):
             order.shipping_method,
             self.shipping_method
         )
+
+    def test_checkout_deducts_stock_only_once(self):
+        self.authenticate(self.user)
+
+        first_response = self.client.post(
+            reverse('checkout'),
+            {
+                'address_id': self.address.id,
+                'shipping_method_id': self.shipping_method.id,
+            },
+        )
+
+        self.assertEqual(first_response.status_code, status.HTTP_201_CREATED)
+
+        self.edition.refresh_from_db()
+        self.assertEqual(self.edition.stock_quantity, 8)
+
+        # The cart is empty, so a second checkout cannot deduct stock again.
+        second_response = self.client.post(
+            reverse('checkout'),
+            {
+                'address_id': self.address.id,
+                'shipping_method_id': self.shipping_method.id,
+            },
+        )
+
+        self.assertEqual(
+            second_response.status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+        self.edition.refresh_from_db()
+        self.assertEqual(self.edition.stock_quantity, 8)
+
+
+    def test_cancelling_order_restores_stock(self):
+        self.authenticate(self.user)
+
+        checkout_response = self.client.post(
+            reverse('checkout'),
+            {
+                'address_id': self.address.id,
+                'shipping_method_id': self.shipping_method.id,
+            },
+        )
+
+        self.assertEqual(
+            checkout_response.status_code,
+            status.HTTP_201_CREATED,
+        )
+
+        order = Order.objects.get(user=self.user)
+
+        self.edition.refresh_from_db()
+        self.assertEqual(self.edition.stock_quantity, 8)
+
+        cancel_response = self.client.post(
+            reverse(
+                'order-cancel',
+                kwargs={'order_number': order.order_number},
+            )
+        )
+
+        self.assertEqual(
+            cancel_response.status_code,
+            status.HTTP_200_OK,
+        )
+
+        order.refresh_from_db()
+        self.edition.refresh_from_db()
+
+        self.assertEqual(order.status, 'cancelled')
+        self.assertFalse(order.stock_deducted)
+        self.assertEqual(self.edition.stock_quantity, 10)
+
+
+    def test_cancelling_order_twice_does_not_restore_stock_twice(self):
+        self.authenticate(self.user)
+
+        self.client.post(
+            reverse('checkout'),
+            {
+                'address_id': self.address.id,
+                'shipping_method_id': self.shipping_method.id,
+            },
+        )
+
+        order = Order.objects.get(user=self.user)
+
+        first_response = self.client.post(
+            reverse(
+                'order-cancel',
+                kwargs={'order_number': order.order_number},
+            )
+        )
+
+        second_response = self.client.post(
+            reverse(
+                'order-cancel',
+                kwargs={'order_number': order.order_number},
+            )
+        )
+
+        self.assertEqual(first_response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            second_response.status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+        self.edition.refresh_from_db()
+        self.assertEqual(self.edition.stock_quantity, 10)
+
+
+    def test_cannot_cancel_order_with_active_payment(self):
+        from payments.models import Payment
+
+        self.authenticate(self.user)
+
+        self.client.post(
+            reverse('checkout'),
+            {
+                'address_id': self.address.id,
+                'shipping_method_id': self.shipping_method.id,
+            },
+        )
+
+        order = Order.objects.get(user=self.user)
+
+        Payment.objects.create(
+            order=order,
+            provider='zarinpal',
+            amount=order.total,
+            authority='A000000000000000000000000000123456',
+            status='pending',
+        )
+
+        response = self.client.post(
+            reverse(
+                'order-cancel',
+                kwargs={'order_number': order.order_number},
+            )
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+        order.refresh_from_db()
+        self.edition.refresh_from_db()
+
+        self.assertEqual(order.status, 'pending')
+        self.assertTrue(order.stock_deducted)
+        self.assertEqual(self.edition.stock_quantity, 8)

@@ -149,6 +149,7 @@ class InitiatePaymentView(APIView):
 
 
 
+
 class ZarinPalCallbackView(APIView):
     permission_classes = [AllowAny]
     authentication_classes = []
@@ -162,14 +163,22 @@ class ZarinPalCallbackView(APIView):
         if not authority:
             return Response(
                 {'detail': 'Missing payment authority.'},
-                status=status.HTTP_400_BAD_REQUEST
+                status=status.HTTP_400_BAD_REQUEST,
             )
 
         with transaction.atomic():
             payment = get_object_or_404(
-                Payment.objects.select_for_update().select_related('order'),
+                Payment,
                 authority=authority,
                 provider='zarinpal',
+            )
+
+            order = Order.objects.select_for_update().get(
+                pk=payment.order_id
+            )
+
+            payment = Payment.objects.select_for_update().get(
+                pk=payment.pk
             )
 
             if payment.status == 'succeeded':
@@ -179,22 +188,31 @@ class ZarinPalCallbackView(APIView):
                     'status': payment.status,
                 })
 
+            if order.status == 'cancelled':
+                return Response(
+                    {'detail': 'This order has been cancelled.'},
+                    status=status.HTTP_409_CONFLICT,
+                )
+
             if payment.status == 'processing':
                 timeout = timezone.now() - self.VERIFICATION_TIMEOUT
 
                 if payment.updated_at >= timeout:
                     return Response(
-                        {'detail': 'Payment verification is already in progress.'},
-                        status=status.HTTP_202_ACCEPTED
+                        {
+                            'detail': (
+                                'Payment verification is already in progress.'
+                            )
+                        },
+                        status=status.HTTP_202_ACCEPTED,
                     )
 
-                # Recover an abandoned verification attempt.
                 payment.status = 'pending'
 
             if payment.status != 'pending':
                 return Response(
                     {'detail': 'This payment cannot be verified.'},
-                    status=status.HTTP_400_BAD_REQUEST
+                    status=status.HTTP_400_BAD_REQUEST,
                 )
 
             if gateway_status != 'OK':
@@ -203,13 +221,14 @@ class ZarinPalCallbackView(APIView):
 
                 return Response(
                     {'detail': 'Payment was cancelled or unsuccessful.'},
-                    status=status.HTTP_400_BAD_REQUEST
+                    status=status.HTTP_400_BAD_REQUEST,
                 )
 
             payment.status = 'processing'
             payment.save(update_fields=['status', 'updated_at'])
 
             payment_id = payment.id
+            payment_order_id = order.id
             payment_amount = payment.amount
 
         gateway = ZarinPalGateway()
@@ -230,7 +249,7 @@ class ZarinPalCallbackView(APIView):
 
             return Response(
                 {'detail': 'Could not verify payment with ZarinPal.'},
-                status=status.HTTP_502_BAD_GATEWAY
+                status=status.HTTP_502_BAD_GATEWAY,
             )
 
         data = gateway_response.get('data', {})
@@ -238,9 +257,13 @@ class ZarinPalCallbackView(APIView):
         ref_id = data.get('ref_id')
 
         with transaction.atomic():
-            payment = Payment.objects.select_for_update().select_related(
-                'order'
-            ).get(id=payment_id)
+            order = Order.objects.select_for_update().get(
+                pk=payment_order_id
+            )
+
+            payment = Payment.objects.select_for_update().get(
+                id=payment_id
+            )
 
             if payment.status == 'succeeded':
                 return Response({
@@ -252,7 +275,17 @@ class ZarinPalCallbackView(APIView):
             if payment.status != 'processing':
                 return Response(
                     {'detail': 'Payment status changed during verification.'},
-                    status=status.HTTP_409_CONFLICT
+                    status=status.HTTP_409_CONFLICT,
+                )
+
+            if order.status == 'cancelled':
+                return Response(
+                    {
+                        'detail': (
+                            'The order was cancelled during payment verification.'
+                        )
+                    },
+                    status=status.HTTP_409_CONFLICT,
                 )
 
             if code in [100, 101] and ref_id is not None:
@@ -269,11 +302,9 @@ class ZarinPalCallbackView(APIView):
                     'updated_at',
                 ])
 
-                order = payment.order
-
                 if order.status == 'pending':
                     order.status = 'processing'
-                    order.save(update_fields=['status'])
+                    order.save(update_fields=['status', 'updated_at'])
 
                 return Response({
                     'detail': 'Payment successfully verified.',
@@ -293,7 +324,7 @@ class ZarinPalCallbackView(APIView):
 
             return Response(
                 {'detail': 'Payment verification failed.'},
-                status=status.HTTP_400_BAD_REQUEST
+                status=status.HTTP_400_BAD_REQUEST,
             )
 
 
@@ -316,3 +347,5 @@ class PaymentDetailView(generics.RetrieveAPIView):
         return Payment.objects.filter(
             order__user=self.request.user
         ).select_related('order')
+
+    

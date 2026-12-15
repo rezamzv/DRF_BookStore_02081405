@@ -1,4 +1,3 @@
-
 import requests
 from decimal import Decimal
 from unittest.mock import patch
@@ -11,8 +10,10 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
 
-from orders.models import Order
 from payments.models import Payment
+from books.models import Category, Book, BookEdition
+from orders.models import Order, OrderItem
+
 
 User = get_user_model()
 
@@ -620,3 +621,62 @@ class PaymentTests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(payment.status, 'succeeded')
         mock_verify.assert_called_once()
+
+    @patch('payments.views.ZarinPalGateway.verify_payment')
+    def test_successful_payment_does_not_deduct_stock_again(self, mock_verify):
+        category = Category.objects.create(
+            name='Inventory Test',
+            slug='inventory-test',
+        )
+
+        book = Book.objects.create(
+            title='Inventory Test Book',
+            category=category,
+            price=Decimal('25.00'),
+        )
+
+        edition = BookEdition.objects.create(
+            book=book,
+            format='paperback',
+            price=Decimal('25.00'),
+            stock_quantity=8,
+            is_available=True,
+        )
+
+        self.order.stock_deducted = True
+        self.order.save(update_fields=['stock_deducted'])
+
+        OrderItem.objects.create(
+            order=self.order,
+            edition=edition,
+            book_title=book.title,
+            edition_format=edition.format,
+            unit_price=edition.price,
+            quantity=2,
+            subtotal=Decimal('50.00'),
+        )
+
+        payment = self.create_callback_payment()
+
+        mock_verify.return_value = {
+            'data': {
+                'code': 100,
+                'ref_id': 123456789,
+            },
+            'errors': [],
+        }
+
+        response = self.client.get(
+            self.callback_url,
+            {
+                'Authority': payment.authority,
+                'Status': 'OK',
+            },
+        )
+
+        edition.refresh_from_db()
+        payment.refresh_from_db()
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(payment.status, 'succeeded')
+        self.assertEqual(edition.stock_quantity, 8)
