@@ -19,9 +19,7 @@ class Payment(models.Model):
     ]
 
     PROVIDER_CHOICES = [
-        ('stripe', 'Stripe'),
-        ('paypal', 'PayPal'),
-        ('manual', 'Manual'),
+        ('zarinpal', 'ZarinPal'),
     ]
 
     order = models.ForeignKey(
@@ -35,6 +33,14 @@ class Payment(models.Model):
         unique=True,
         editable=False
     )
+
+    authority = models.CharField(
+        max_length=36,
+        unique=True,
+        null=True,
+        blank=True,
+    )
+
 
     provider = models.CharField(
         max_length=20,

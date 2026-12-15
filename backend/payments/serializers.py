@@ -24,6 +24,4 @@ class PaymentSerializer(serializers.ModelSerializer):
 class InitiatePaymentSerializer(serializers.Serializer):
     order_number = serializers.UUIDField()
 
-    provider = serializers.ChoiceField(
-        choices=['stripe', 'paypal', 'manual']
-    )
+    provider = serializers.ChoiceField(choices=['zarinpal',])  
