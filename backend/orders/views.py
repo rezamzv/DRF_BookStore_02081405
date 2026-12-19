@@ -222,7 +222,7 @@ class CancelOrderView(APIView):
 
         _check_order_can_be_cancelled(order)
 
-        _restore_order_stock(order)
+        restore_order_stock(order)
 
         order.status = 'cancelled'
         order.save(update_fields=['status', 'updated_at'])

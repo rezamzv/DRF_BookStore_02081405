@@ -1,3 +1,4 @@
+
 import requests
 
 from decimal import Decimal, InvalidOperation
@@ -6,6 +7,7 @@ from django.conf import settings
 
 
 class ZarinPalGateway:
+
     SANDBOX_URL = 'https://sandbox.zarinpal.com/pg/v4/payment'
     PRODUCTION_URL = 'https://api.zarinpal.com/pg/v4/payment'
 
@@ -35,6 +37,15 @@ class ZarinPalGateway:
 
         return int(amount)
 
+    def _post(self, endpoint, payload):
+        response = requests.post(
+            f'{self.base_url}/{endpoint}.json',
+            json=payload,
+            timeout=20,
+        )
+        response.raise_for_status()
+        return response.json()
+
     def request_payment(
         self,
         amount,
@@ -43,8 +54,6 @@ class ZarinPalGateway:
         mobile=None,
         email=None,
     ):
-        url = f'{self.base_url}/request.json'
-
         payload = {
             'merchant_id': self.merchant_id,
             'amount': self._amount_in_rials(amount),
@@ -57,29 +66,27 @@ class ZarinPalGateway:
             },
         }
 
-        response = requests.post(url, json=payload, timeout=20)
-        response.raise_for_status()
-
-        return response.json()
+        return self._post('request', payload)
 
     def verify_payment(self, amount, authority):
-        url = f'{self.base_url}/verify.json'
-
         payload = {
             'merchant_id': self.merchant_id,
             'amount': self._amount_in_rials(amount),
             'authority': authority,
         }
 
-        response = requests.post(url, json=payload, timeout=20)
-        response.raise_for_status()
+        return self._post('verify', payload)
 
-        return response.json()
+    def inquire_payment(self, authority):
+        payload = {
+            'merchant_id': self.merchant_id,
+            'authority': authority,
+        }
+
+        return self._post('inquiry', payload)
 
     def get_payment_url(self, authority):
         if settings.ZARINPAL_SANDBOX:
-            return (
-                f'https://sandbox.zarinpal.com/pg/StartPay/{authority}'
-            )
+            return f'https://sandbox.zarinpal.com/pg/StartPay/{authority}'
 
         return f'https://www.zarinpal.com/pg/StartPay/{authority}'

@@ -227,19 +227,20 @@ class PaymentTests(APITestCase):
 
         self.assertEqual(payment.status, "failed")
 
-    def test_gateway_connection_error(self):
-        self.mock_request_payment.side_effect = requests.RequestException
+    @patch('payments.views.ZarinPalGateway.request_payment')
+    def test_gateway_connection_error(self, mock_request_payment):
+        mock_request_payment.side_effect = requests.ConnectionError(
+            'Gateway connection failed.'
+        )
 
         response = self.initiate_payment()
 
-        self.assertEqual(
-            response.status_code,
-            status.HTTP_502_BAD_GATEWAY
-        )
+        self.assertEqual(response.status_code, status.HTTP_202_ACCEPTED)
 
         payment = Payment.objects.get(order=self.order)
 
-        self.assertEqual(payment.status, "failed")
+        self.assertEqual(payment.status, 'initiation_unknown')
+        self.assertIsNone(payment.authority)
 
     def test_cannot_initiate_payment_for_expired_order(self):
         self.order.reservation_expires_at = (
@@ -380,22 +381,22 @@ class PaymentTests(APITestCase):
 
         self.assertEqual(payment.status, "failed")
 
-    @patch("payments.views.ZarinPalGateway.verify_payment")
+    @patch('payments.views.ZarinPalGateway.verify_payment')
     def test_verification_connection_error(self, mock_verify):
-        payment = self.create_pending_payment()
-
-        mock_verify.side_effect = requests.RequestException
+        payment = self.create_callback_payment()
+        mock_verify.side_effect = requests.ConnectionError(
+            'Gateway connection failed.'
+        )
 
         response = self.callback()
 
+        self.assertEqual(response.status_code, status.HTTP_202_ACCEPTED)
+
         payment.refresh_from_db()
 
-        self.assertEqual(
-            response.status_code,
-            status.HTTP_502_BAD_GATEWAY
-        )
-
-        self.assertEqual(payment.status, "pending")
+        self.assertEqual(payment.status, 'verification_unknown')
+        self.assertIsNone(payment.verification_token)
+        self.assertIsNone(payment.transaction_id)
 
     @patch("payments.views.ZarinPalGateway.verify_payment")
     def test_successful_callback_is_idempotent(self, mock_verify):
@@ -631,24 +632,22 @@ class PaymentTests(APITestCase):
 
         self.assertEqual(payment.status, "failed")
 
-    @patch("payments.views.ZarinPalGateway.verify_payment")
+    @patch('payments.views.ZarinPalGateway.verify_payment')
     def test_network_error_restores_pending_status(self, mock_verify):
         payment = self.create_callback_payment()
-
-        mock_verify.side_effect = requests.RequestException(
-            "Connection failed"
+        mock_verify.side_effect = requests.ConnectionError(
+            'Gateway connection failed.'
         )
 
-        response = self.callback(authority=payment.authority)
+        response = self.callback()
+
+        self.assertEqual(response.status_code, status.HTTP_202_ACCEPTED)
 
         payment.refresh_from_db()
 
-        self.assertEqual(
-            response.status_code,
-            status.HTTP_502_BAD_GATEWAY
-        )
-
-        self.assertEqual(payment.status, "pending")
+        self.assertEqual(payment.status, 'verification_unknown')
+        self.assertIsNone(payment.verification_token)
+        self.assertIsNone(payment.transaction_id)
 
     @patch("payments.views.ZarinPalGateway.verify_payment")
     def test_stale_processing_payment_can_be_retried(self, mock_verify):
