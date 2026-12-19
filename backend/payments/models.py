@@ -9,13 +9,14 @@ from orders.models import Order
 class Payment(models.Model):
 
     STATUS_CHOICES = [
-        ('pending', 'Pending'),
-        ('processing', 'Processing'),
-        ('succeeded', 'Succeeded'),
-        ('failed', 'Failed'),
-        ('cancelled', 'Cancelled'),
-        ('refunded', 'Refunded'),
-        ('partially_refunded', 'Partially Refunded'),
+    ('pending', 'Pending'),
+    ('processing', 'Processing'),
+    ('succeeded', 'Succeeded'),
+    ('failed', 'Failed'),
+    ('cancelled', 'Cancelled'),
+    ('refund_required', 'Refund Required'),
+    ('refunded', 'Refunded'),
+    ('partially_refunded', 'Partially Refunded'),
     ]
 
     PROVIDER_CHOICES = [

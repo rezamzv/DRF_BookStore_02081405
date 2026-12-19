@@ -1,3 +1,4 @@
+from datetime import timedelta
 
 from django.core.management.base import BaseCommand
 from django.db import transaction
@@ -5,6 +6,11 @@ from django.utils import timezone
 
 from orders.models import Order
 from orders.services import restore_order_stock
+
+
+INITIATION_TIMEOUT = timedelta(minutes=2)
+VERIFICATION_TIMEOUT = timedelta(minutes=10)
+AUTHORITY_TIMEOUT = timedelta(minutes=30)
 
 
 class Command(BaseCommand):
@@ -38,38 +44,64 @@ class Command(BaseCommand):
                 except Order.DoesNotExist:
                     continue
 
-                # Recheck after acquiring the lock.
+                now = timezone.now()
+
                 if (
                     order.status != 'pending'
                     or not order.stock_deducted
                     or order.reservation_expires_at is None
-                    or order.reservation_expires_at > timezone.now()
+                    or order.reservation_expires_at > now
                 ):
                     continue
 
-                # Never release stock while a payment is active.
-                active_payment = order.payments.filter(
-                    status__in=['pending', 'processing'],
-                    authority__isnull=False,
-                ).exists()
+                active_payments = (
+                    order.payments.select_for_update()
+                    .filter(status__in=['pending', 'processing'])
+                    .order_by('id')
+                )
 
-                if active_payment:
+                payment_in_progress = False
+
+                for payment in active_payments:
+                    if payment.status == 'processing':
+                        still_active = (
+                            payment.updated_at
+                            >= now - VERIFICATION_TIMEOUT
+                        )
+
+                    elif payment.authority:
+                        still_active = (
+                            payment.updated_at
+                            >= now - AUTHORITY_TIMEOUT
+                        )
+
+                    else:
+                        still_active = (
+                            payment.updated_at
+                            >= now - INITIATION_TIMEOUT
+                        )
+
+                    if still_active:
+                        payment_in_progress = True
+                        continue
+
+                    payment.status = 'cancelled'
+                    payment.save(update_fields=[
+                        'status',
+                        'updated_at',
+                    ])
+
+                if payment_in_progress:
                     skipped_count += 1
                     continue
-
-                # Close unfinished payment records without an authority.
-                order.payments.filter(
-                    status__in=['pending', 'processing'],
-                    authority__isnull=True,
-                ).update(
-                    status='cancelled',
-                    updated_at=timezone.now(),
-                )
 
                 restore_order_stock(order)
 
                 order.status = 'cancelled'
-                order.save(update_fields=['status', 'updated_at'])
+                order.save(update_fields=[
+                    'status',
+                    'updated_at',
+                ])
 
                 expired_count += 1
 

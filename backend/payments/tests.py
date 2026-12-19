@@ -1,4 +1,6 @@
+
 import requests
+
 from decimal import Decimal
 from unittest.mock import patch
 from datetime import timedelta
@@ -36,6 +38,7 @@ class PaymentTests(APITestCase):
             subtotal=Decimal("5000000.00"),
             shipping_cost=Decimal("500000.00"),
             total=Decimal("5500000.00"),
+            stock_deducted=True,
         )
 
         self.other_order = Order.objects.create(
@@ -43,6 +46,7 @@ class PaymentTests(APITestCase):
             subtotal=Decimal("3000000.00"),
             shipping_cost=Decimal("500000.00"),
             total=Decimal("3500000.00"),
+            stock_deducted=True,
         )
 
         self.client.force_authenticate(user=self.user)
@@ -165,7 +169,7 @@ class PaymentTests(APITestCase):
 
     def test_cannot_pay_for_cancelled_order(self):
         self.order.status = "cancelled"
-        self.order.save()
+        self.order.save(update_fields=["status"])
 
         response = self.initiate_payment()
 
@@ -180,6 +184,21 @@ class PaymentTests(APITestCase):
             provider="zarinpal",
             amount=self.order.total,
             status="succeeded",
+        )
+
+        response = self.initiate_payment()
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_409_CONFLICT
+        )
+
+    def test_cannot_pay_for_refund_required_order(self):
+        Payment.objects.create(
+            order=self.order,
+            provider="zarinpal",
+            amount=self.order.total,
+            status="refund_required",
         )
 
         response = self.initiate_payment()
@@ -222,8 +241,27 @@ class PaymentTests(APITestCase):
 
         self.assertEqual(payment.status, "failed")
 
+    def test_cannot_initiate_payment_for_expired_order(self):
+        self.order.reservation_expires_at = (
+            timezone.now() - timedelta(minutes=1)
+        )
+        self.order.save(update_fields=["reservation_expires_at"])
+
+        response = self.initiate_payment()
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_410_GONE
+        )
+
+        self.assertFalse(
+            Payment.objects.filter(order=self.order).exists()
+        )
+
+        self.mock_request_payment.assert_not_called()
+
     # -------------------------
-    # Callback tests
+    # Callback helpers
     # -------------------------
 
     def create_pending_payment(self):
@@ -234,6 +272,19 @@ class PaymentTests(APITestCase):
             authority=self.authority,
             status="pending",
         )
+
+    def create_callback_payment(self):
+        return Payment.objects.create(
+            order=self.order,
+            provider="zarinpal",
+            amount=self.order.total,
+            authority=self.authority,
+            status="pending",
+        )
+
+    # -------------------------
+    # Callback tests
+    # -------------------------
 
     @patch("payments.views.ZarinPalGateway.verify_payment")
     def test_successful_payment_callback(self, mock_verify):
@@ -286,6 +337,8 @@ class PaymentTests(APITestCase):
         self.assertEqual(payment.status, "succeeded")
         self.assertEqual(payment.transaction_id, "987654321")
 
+        mock_verify.assert_called_once()
+
     @patch("payments.views.ZarinPalGateway.verify_payment")
     def test_cancelled_payment_callback(self, mock_verify):
         payment = self.create_pending_payment()
@@ -299,7 +352,10 @@ class PaymentTests(APITestCase):
             status.HTTP_400_BAD_REQUEST
         )
 
-        self.assertEqual(payment.status, "cancelled")
+        # NOK is an untrusted callback parameter.
+        # It must not change the payment status.
+        self.assertEqual(payment.status, "pending")
+
         mock_verify.assert_not_called()
 
     @patch("payments.views.ZarinPalGateway.verify_payment")
@@ -455,151 +511,150 @@ class PaymentTests(APITestCase):
             status.HTTP_401_UNAUTHORIZED
         )
 
-    @patch('payments.views.ZarinPalGateway.verify_payment')
+    # -------------------------
+    # Order integration tests
+    # -------------------------
+
+    @patch("payments.views.ZarinPalGateway.verify_payment")
     def test_successful_payment_updates_order_status(self, mock_verify):
-        payment = Payment.objects.create(
-            order=self.order,
-            provider='zarinpal',
-            amount=self.order.total,
-            authority='A000000000000000000000000000123456',
-            status='pending',
-        )
+        payment = self.create_callback_payment()
 
         mock_verify.return_value = {
-            'data': {
-                'code': 100,
-                'ref_id': 123456789,
+            "data": {
+                "code": 100,
+                "ref_id": 123456789,
             },
-            'errors': [],
+            "errors": [],
         }
 
-        response = self.client.get(
-            reverse('payment-callback'),
-            {
-                'Authority': payment.authority,
-                'Status': 'OK',
-            },
-        )
+        response = self.callback(authority=payment.authority)
 
         payment.refresh_from_db()
         self.order.refresh_from_db()
 
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(payment.status, 'succeeded')
-        self.assertEqual(payment.transaction_id, '123456789')
-        self.assertEqual(self.order.status, 'processing')
-        mock_verify.assert_called_once()
-
-    def create_callback_payment(self):
-        return Payment.objects.create(
-            order=self.order,
-            provider='zarinpal',
-            amount=self.order.total,
-            authority='A000000000000000000000000000123456',
-            status='pending',
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_200_OK
         )
 
+        self.assertEqual(payment.status, "succeeded")
+        self.assertEqual(payment.transaction_id, "123456789")
+        self.assertEqual(self.order.status, "processing")
 
-    @patch('payments.views.ZarinPalGateway.verify_payment')
+        mock_verify.assert_called_once()
+
+    @patch("payments.views.ZarinPalGateway.verify_payment")
     def test_successful_callback_updates_payment_and_order(self, mock_verify):
         payment = self.create_callback_payment()
 
         mock_verify.return_value = {
-            'data': {'code': 100, 'ref_id': 123456789},
-            'errors': [],
+            "data": {
+                "code": 100,
+                "ref_id": 123456789,
+            },
+            "errors": [],
         }
 
-        response = self.client.get(
-            reverse('payment-callback'),
-            {'Authority': payment.authority, 'Status': 'OK'},
-        )
+        response = self.callback(authority=payment.authority)
 
         payment.refresh_from_db()
         self.order.refresh_from_db()
 
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(payment.status, 'succeeded')
-        self.assertEqual(payment.transaction_id, '123456789')
-        self.assertIsNotNone(payment.paid_at)
-        self.assertEqual(self.order.status, 'processing')
-        mock_verify.assert_called_once()
-
-
-    @patch('payments.views.ZarinPalGateway.verify_payment')
-    def test_already_verified_callback_does_not_verify_again(self, mock_verify):
-        payment = self.create_callback_payment()
-        payment.status = 'succeeded'
-        payment.transaction_id = '123456789'
-        payment.save()
-
-        response = self.client.get(
-            reverse('payment-callback'),
-            {'Authority': payment.authority, 'Status': 'OK'},
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_200_OK
         )
 
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(payment.status, "succeeded")
+        self.assertEqual(payment.transaction_id, "123456789")
+        self.assertIsNotNone(payment.paid_at)
+        self.assertEqual(self.order.status, "processing")
+
+        mock_verify.assert_called_once()
+
+    @patch("payments.views.ZarinPalGateway.verify_payment")
+    def test_already_verified_callback_does_not_verify_again(self, mock_verify):
+        payment = self.create_callback_payment()
+
+        payment.status = "succeeded"
+        payment.transaction_id = "123456789"
+        payment.save()
+
+        response = self.callback(authority=payment.authority)
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_200_OK
+        )
+
         mock_verify.assert_not_called()
 
-
-    @patch('payments.views.ZarinPalGateway.verify_payment')
+    @patch("payments.views.ZarinPalGateway.verify_payment")
     def test_cancelled_callback_does_not_verify(self, mock_verify):
         payment = self.create_callback_payment()
 
-        response = self.client.get(
-            reverse('payment-callback'),
-            {'Authority': payment.authority, 'Status': 'NOK'},
+        response = self.callback(
+            authority=payment.authority,
+            payment_status="NOK",
         )
 
         payment.refresh_from_db()
 
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertEqual(payment.status, 'cancelled')
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST
+        )
+
+        self.assertEqual(payment.status, "pending")
+
         mock_verify.assert_not_called()
 
-
-    @patch('payments.views.ZarinPalGateway.verify_payment')
+    @patch("payments.views.ZarinPalGateway.verify_payment")
     def test_failed_verification_marks_payment_failed(self, mock_verify):
         payment = self.create_callback_payment()
 
         mock_verify.return_value = {
-            'data': {'code': -9},
-            'errors': [],
+            "data": {
+                "code": -9,
+            },
+            "errors": [],
         }
 
-        response = self.client.get(
-            reverse('payment-callback'),
-            {'Authority': payment.authority, 'Status': 'OK'},
-        )
+        response = self.callback(authority=payment.authority)
 
         payment.refresh_from_db()
 
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertEqual(payment.status, 'failed')
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST
+        )
 
+        self.assertEqual(payment.status, "failed")
 
-    @patch('payments.views.ZarinPalGateway.verify_payment')
+    @patch("payments.views.ZarinPalGateway.verify_payment")
     def test_network_error_restores_pending_status(self, mock_verify):
         payment = self.create_callback_payment()
 
         mock_verify.side_effect = requests.RequestException(
-            'Connection failed'
+            "Connection failed"
         )
 
-        response = self.client.get(
-            reverse('payment-callback'),
-            {'Authority': payment.authority, 'Status': 'OK'},
-        )
+        response = self.callback(authority=payment.authority)
 
         payment.refresh_from_db()
 
-        self.assertEqual(response.status_code, status.HTTP_502_BAD_GATEWAY)
-        self.assertEqual(payment.status, 'pending')
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_502_BAD_GATEWAY
+        )
 
+        self.assertEqual(payment.status, "pending")
 
-    @patch('payments.views.ZarinPalGateway.verify_payment')
+    @patch("payments.views.ZarinPalGateway.verify_payment")
     def test_stale_processing_payment_can_be_retried(self, mock_verify):
         payment = self.create_callback_payment()
-        payment.status = 'processing'
+
+        payment.status = "processing"
         payment.save()
 
         Payment.objects.filter(id=payment.id).update(
@@ -607,44 +662,49 @@ class PaymentTests(APITestCase):
         )
 
         mock_verify.return_value = {
-            'data': {'code': 100, 'ref_id': 987654321},
-            'errors': [],
+            "data": {
+                "code": 100,
+                "ref_id": 987654321,
+            },
+            "errors": [],
         }
 
-        response = self.client.get(
-            reverse('payment-callback'),
-            {'Authority': payment.authority, 'Status': 'OK'},
-        )
+        response = self.callback(authority=payment.authority)
 
         payment.refresh_from_db()
 
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(payment.status, 'succeeded')
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_200_OK
+        )
+
+        self.assertEqual(payment.status, "succeeded")
+
         mock_verify.assert_called_once()
 
-    @patch('payments.views.ZarinPalGateway.verify_payment')
+    @patch("payments.views.ZarinPalGateway.verify_payment")
     def test_successful_payment_does_not_deduct_stock_again(self, mock_verify):
         category = Category.objects.create(
-            name='Inventory Test',
-            slug='inventory-test',
+            name="Inventory Test",
+            slug="inventory-test",
         )
 
         book = Book.objects.create(
-            title='Inventory Test Book',
+            title="Inventory Test Book",
             category=category,
-            price=Decimal('25.00'),
+            price=Decimal("25.00"),
         )
 
         edition = BookEdition.objects.create(
             book=book,
-            format='paperback',
-            price=Decimal('25.00'),
+            format="paperback",
+            price=Decimal("25.00"),
             stock_quantity=8,
             is_available=True,
         )
 
         self.order.stock_deducted = True
-        self.order.save(update_fields=['stock_deducted'])
+        self.order.save(update_fields=["stock_deducted"])
 
         OrderItem.objects.create(
             order=self.order,
@@ -653,47 +713,62 @@ class PaymentTests(APITestCase):
             edition_format=edition.format,
             unit_price=edition.price,
             quantity=2,
-            subtotal=Decimal('50.00'),
+            subtotal=Decimal("50.00"),
         )
 
         payment = self.create_callback_payment()
 
         mock_verify.return_value = {
-            'data': {
-                'code': 100,
-                'ref_id': 123456789,
+            "data": {
+                "code": 100,
+                "ref_id": 123456789,
             },
-            'errors': [],
+            "errors": [],
         }
 
-        response = self.client.get(
-            self.callback_url,
-            {
-                'Authority': payment.authority,
-                'Status': 'OK',
-            },
-        )
+        response = self.callback(authority=payment.authority)
 
         edition.refresh_from_db()
         payment.refresh_from_db()
 
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(payment.status, 'succeeded')
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_200_OK
+        )
+
+        self.assertEqual(payment.status, "succeeded")
         self.assertEqual(edition.stock_quantity, 8)
 
+    @patch("payments.views.ZarinPalGateway.verify_payment")
+    def test_late_successful_payment_requires_refund(self, mock_verify):
+        payment = self.create_callback_payment()
 
-    def test_cannot_initiate_payment_for_expired_order(self):
-        self.order.reservation_expires_at = (
-            timezone.now() - timedelta(minutes=1)
+        self.order.status = "cancelled"
+        self.order.stock_deducted = False
+        self.order.save(update_fields=[
+            "status",
+            "stock_deducted",
+        ])
+
+        mock_verify.return_value = {
+            "data": {
+                "code": 100,
+                "ref_id": 123456789,
+            },
+            "errors": [],
+        }
+
+        response = self.callback(authority=payment.authority)
+
+        payment.refresh_from_db()
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_409_CONFLICT
         )
-        self.order.save(update_fields=['reservation_expires_at'])
 
-        response = self.initiate_payment()
+        self.assertEqual(payment.status, "refund_required")
+        self.assertEqual(payment.transaction_id, "123456789")
+        self.assertIsNotNone(payment.paid_at)
 
-        self.assertEqual(response.status_code, status.HTTP_410_GONE)
-
-        self.assertFalse(
-            Payment.objects.filter(order=self.order).exists()
-        )
-
-        self.mock_request_payment.assert_not_called()
+        mock_verify.assert_called_once()
