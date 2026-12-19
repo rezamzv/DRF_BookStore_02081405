@@ -1,7 +1,7 @@
-
 import requests
-
 from decimal import Decimal
+
+
 from unittest.mock import patch
 from datetime import timedelta
 from unittest.mock import patch
@@ -15,10 +15,18 @@ from django.utils import timezone
 
 from rest_framework import status
 from rest_framework.test import APITestCase
+from rest_framework.exceptions import ValidationError
 
 from payments.models import Payment
 from books.models import Category, Book, BookEdition
 from orders.models import Order, OrderItem
+from payments.models import Refund
+from payments.refund_services import (
+    create_refund_request,
+    review_refund,
+    mark_refund_succeeded,
+)
+from payments.refund_services import mark_refund_simulated
 
 
 User = get_user_model()
@@ -882,3 +890,268 @@ class PaymentTests(APITestCase):
         payment.refresh_from_db()
 
         self.assertEqual(payment.status, 'verification_unknown')
+
+    def test_customer_can_request_partial_refund(self):
+        payment = self.create_callback_payment()
+        payment.status = 'succeeded'
+        payment.save(update_fields=['status'])
+
+        amount = payment.amount / 2
+
+        refund = create_refund_request(
+            payment_id=payment.id,
+            user=payment.order.user,
+            amount=amount,
+            reason='customer_request',
+            description='Partial refund request.',
+        )
+
+        self.assertEqual(refund.status, 'requested')
+        self.assertEqual(refund.amount, amount)
+        self.assertEqual(refund.payment, payment)
+
+
+    def test_refund_request_cannot_exceed_remaining_amount(self):
+        payment = self.create_callback_payment()
+        payment.status = 'succeeded'
+        payment.save(update_fields=['status'])
+
+        create_refund_request(
+            payment_id=payment.id,
+            user=payment.order.user,
+            amount=payment.amount / 2,
+            reason='customer_request',
+        )
+
+        with self.assertRaises(ValidationError):
+            create_refund_request(
+                payment_id=payment.id,
+                user=payment.order.user,
+                amount=payment.amount,
+                reason='customer_request',
+            )
+
+
+    def test_staff_can_approve_refund(self):
+        payment = self.create_callback_payment()
+        payment.status = 'succeeded'
+        payment.save(update_fields=['status'])
+
+        refund = create_refund_request(
+            payment_id=payment.id,
+            user=payment.order.user,
+            amount=payment.amount / 2,
+            reason='customer_request',
+        )
+
+        reviewed = review_refund(
+            refund_id=refund.id,
+            staff_user=payment.order.user,
+            approve=True,
+            staff_note='Approved.',
+        )
+
+        self.assertEqual(reviewed.status, 'approved')
+        self.assertEqual(reviewed.staff_note, 'Approved.')
+
+
+    def test_staff_can_reject_refund(self):
+        payment = self.create_callback_payment()
+        payment.status = 'succeeded'
+        payment.save(update_fields=['status'])
+
+        refund = create_refund_request(
+            payment_id=payment.id,
+            user=payment.order.user,
+            amount=payment.amount / 2,
+            reason='customer_request',
+        )
+
+        reviewed = review_refund(
+            refund_id=refund.id,
+            staff_user=payment.order.user,
+            approve=False,
+            staff_note='Rejected.',
+        )
+
+        self.assertEqual(reviewed.status, 'rejected')
+
+
+    def test_successful_partial_refund_updates_payment_status(self):
+        payment = self.create_callback_payment()
+        payment.status = 'succeeded'
+        payment.save(update_fields=['status'])
+
+        refund = create_refund_request(
+            payment_id=payment.id,
+            user=payment.order.user,
+            amount=payment.amount / 2,
+            reason='customer_request',
+        )
+
+        refund.status = 'processing'
+        refund.save(update_fields=['status'])
+
+        mark_refund_succeeded(
+            refund_id=refund.id,
+            gateway_response={'success': True},
+        )
+
+        payment.refresh_from_db()
+        refund.refresh_from_db()
+
+        self.assertEqual(refund.status, 'succeeded')
+        self.assertEqual(payment.status, 'partially_refunded')
+
+
+    def test_full_refund_updates_payment_status(self):
+        payment = self.create_callback_payment()
+        payment.status = 'succeeded'
+        payment.save(update_fields=['status'])
+
+        refund = create_refund_request(
+            payment_id=payment.id,
+            user=payment.order.user,
+            amount=payment.amount,
+            reason='customer_request',
+        )
+
+        refund.status = 'processing'
+        refund.save(update_fields=['status'])
+
+        mark_refund_succeeded(
+            refund_id=refund.id,
+            gateway_response={'success': True},
+        )
+
+        payment.refresh_from_db()
+
+        self.assertEqual(payment.status, 'refunded')
+
+
+    def test_only_requested_refunds_can_be_reviewed(self):
+        payment = self.create_callback_payment()
+        payment.status = 'succeeded'
+        payment.save(update_fields=['status'])
+
+        refund = create_refund_request(
+            payment_id=payment.id,
+            user=payment.order.user,
+            amount=payment.amount / 2,
+            reason='customer_request',
+        )
+
+        review_refund(
+            refund_id=refund.id,
+            staff_user=payment.order.user,
+            approve=True,
+        )
+
+        with self.assertRaises(ValidationError):
+            review_refund(
+                refund_id=refund.id,
+                staff_user=payment.order.user,
+                approve=False,
+            )
+
+    def test_approved_refund_can_be_simulated(self):
+        payment = self.create_callback_payment()
+        payment.status = 'succeeded'
+        payment.save(update_fields=['status'])
+
+        refund = create_refund_request(
+            payment_id=payment.id,
+            user=payment.order.user,
+            amount=payment.amount,
+            reason='customer_request',
+        )
+
+        review_refund(
+            refund_id=refund.id,
+            staff_user=payment.order.user,
+            approve=True,
+        )
+
+        result = mark_refund_simulated(refund_id=refund.id)
+
+        result.refresh_from_db()
+        payment.refresh_from_db()
+
+        self.assertEqual(result.status, 'simulated')
+        self.assertTrue(result.gateway_response['simulated'])
+        self.assertIsNotNone(result.processed_at)
+
+        # A simulation must never change the actual payment status.
+        self.assertEqual(payment.status, 'succeeded')
+
+
+    def test_simulated_refund_is_idempotent(self):
+        payment = self.create_callback_payment()
+        payment.status = 'succeeded'
+        payment.save(update_fields=['status'])
+
+        refund = create_refund_request(
+            payment_id=payment.id,
+            user=payment.order.user,
+            amount=payment.amount,
+            reason='customer_request',
+        )
+
+        review_refund(
+            refund_id=refund.id,
+            staff_user=payment.order.user,
+            approve=True,
+        )
+
+        first_result = mark_refund_simulated(refund_id=refund.id)
+        first_processed_at = first_result.processed_at
+
+        second_result = mark_refund_simulated(refund_id=refund.id)
+
+        self.assertEqual(second_result.status, 'simulated')
+        self.assertEqual(second_result.processed_at, first_processed_at)
+
+
+    def test_unapproved_refund_cannot_be_simulated(self):
+        payment = self.create_callback_payment()
+        payment.status = 'succeeded'
+        payment.save(update_fields=['status'])
+
+        refund = create_refund_request(
+            payment_id=payment.id,
+            user=payment.order.user,
+            amount=payment.amount,
+            reason='customer_request',
+        )
+
+        with self.assertRaises(ValidationError):
+            mark_refund_simulated(refund_id=refund.id)
+
+
+    def test_simulated_refund_reserves_refundable_amount(self):
+        payment = self.create_callback_payment()
+        payment.status = 'succeeded'
+        payment.save(update_fields=['status'])
+
+        refund = create_refund_request(
+            payment_id=payment.id,
+            user=payment.order.user,
+            amount=payment.amount,
+            reason='customer_request',
+        )
+
+        review_refund(
+            refund_id=refund.id,
+            staff_user=payment.order.user,
+            approve=True,
+        )
+
+        mark_refund_simulated(refund_id=refund.id)
+
+        with self.assertRaises(ValidationError):
+            create_refund_request(
+                payment_id=payment.id,
+                user=payment.order.user,
+                amount=1,
+                reason='customer_request',
+            )

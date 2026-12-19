@@ -271,3 +271,7 @@ from decouple import config
 
 ZARINPAL_MERCHANT_ID = config('ZARINPAL_MERCHANT_ID', default='')
 ZARINPAL_SANDBOX = config('ZARINPAL_SANDBOX', default=True, cast=bool)
+ZARINPAL_ACCESS_TOKEN = config(
+    'ZARINPAL_ACCESS_TOKEN',
+    default='',
+)
