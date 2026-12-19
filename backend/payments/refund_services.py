@@ -3,7 +3,10 @@ from decimal import Decimal
 from django.db import transaction
 from django.db.models import Sum
 from django.utils import timezone
-from rest_framework.exceptions import ValidationError
+from django.core.exceptions import ObjectDoesNotExist
+
+from rest_framework.exceptions import ValidationError, NotFound
+
 
 from .models import Payment, Refund
 
@@ -31,9 +34,13 @@ def create_refund_request(
         Payment.objects
         .select_for_update()
         .select_related('order')
-        .get(pk=payment_id, order__user=user)
+        .filter(pk=payment_id, order__user=user)
+        .first()
     )
 
+    if payment is None:
+        raise NotFound('Payment not found.')
+    
     if payment.status not in ['succeeded', 'partially_refunded']:
         raise ValidationError({
             'payment': 'This payment is not eligible for a refund.'

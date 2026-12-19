@@ -1,32 +1,26 @@
 import requests
+from datetime import timedelta
 from decimal import Decimal
-
-
-from unittest.mock import patch
-from datetime import timedelta
 from unittest.mock import patch
 
-from django.core.management import call_command
-from django.utils import timezone
-from datetime import timedelta
 from django.contrib.auth import get_user_model
+from django.core.management import call_command
 from django.urls import reverse
 from django.utils import timezone
 
 from rest_framework import status
-from rest_framework.test import APITestCase
 from rest_framework.exceptions import ValidationError
+from rest_framework.test import APITestCase
 
-from payments.models import Payment
-from books.models import Category, Book, BookEdition
+from books.models import Book, BookEdition, Category
 from orders.models import Order, OrderItem
-from payments.models import Refund
+from payments.models import Payment, Refund
 from payments.refund_services import (
     create_refund_request,
-    review_refund,
+    mark_refund_simulated,
     mark_refund_succeeded,
+    review_refund,
 )
-from payments.refund_services import mark_refund_simulated
 
 
 User = get_user_model()
@@ -1155,3 +1149,243 @@ class PaymentTests(APITestCase):
                 amount=1,
                 reason='customer_request',
             )
+
+
+    def create_staff_user(self):
+        return type(self.user).objects.create_user(
+            email='staff@example.com',
+            password='TestPassword123!',
+            is_staff=True,
+        )
+
+
+    def create_succeeded_payment(self, order=None):
+        order = order or self.order
+
+        return Payment.objects.create(
+            order=order,
+            provider='zarinpal',
+            amount=order.total,
+            status='succeeded',
+        )
+
+
+    def create_requested_refund(self, payment=None, user=None):
+        payment = payment or self.create_succeeded_payment()
+        user = user or payment.order.user
+
+        return create_refund_request(
+            payment_id=payment.id,
+            user=user,
+            amount=payment.amount / 2,
+            reason='customer_request',
+            description='API test refund.',
+        )
+
+
+    def test_customer_can_request_refund_through_api(self):
+        payment = self.create_succeeded_payment()
+
+        response = self.client.post(
+            reverse(
+                'refund-request',
+                kwargs={'payment_id': payment.id},
+            ),
+            {
+                'amount': str(payment.amount / 2),
+                'reason': 'customer_request',
+                'description': 'API refund request.',
+            },
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.data['status'], 'requested')
+
+        self.assertTrue(
+            Refund.objects.filter(
+                payment=payment,
+                requested_by=self.user,
+                status='requested',
+            ).exists()
+        )
+
+
+    def test_customer_cannot_request_refund_for_another_user_payment(self):
+        payment = self.create_succeeded_payment(self.other_order)
+
+        response = self.client.post(
+            reverse(
+                'refund-request',
+                kwargs={'payment_id': payment.id},
+            ),
+            {
+                'amount': str(payment.amount / 2),
+                'reason': 'customer_request',
+            },
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, 404)
+        self.assertFalse(Refund.objects.filter(payment=payment).exists())
+
+
+    def test_unauthenticated_user_cannot_request_refund(self):
+        payment = self.create_succeeded_payment()
+        self.client.force_authenticate(user=None)
+
+        response = self.client.post(
+            reverse(
+                'refund-request',
+                kwargs={'payment_id': payment.id},
+            ),
+            {
+                'amount': str(payment.amount / 2),
+                'reason': 'customer_request',
+            },
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, 401)
+
+
+    def test_customer_can_only_see_own_refunds(self):
+        own_refund = self.create_requested_refund()
+        other_payment = self.create_succeeded_payment(self.other_order)
+        other_refund = self.create_requested_refund(
+            payment=other_payment,
+            user=self.other_user,
+        )
+
+        response = self.client.get(reverse('my-refunds'))
+
+        self.assertEqual(response.status_code, 200)
+
+        returned_ids = {
+            item['id'] for item in response.data
+        }
+
+        self.assertIn(own_refund.id, returned_ids)
+        self.assertNotIn(other_refund.id, returned_ids)
+
+
+    def test_customer_cannot_access_staff_refund_list(self):
+        response = self.client.get(reverse('staff-refunds'))
+
+        self.assertEqual(response.status_code, 403)
+
+
+    def test_customer_cannot_review_refund(self):
+        refund = self.create_requested_refund()
+
+        response = self.client.post(
+            reverse(
+                'staff-refund-review',
+                kwargs={'refund_id': refund.id},
+            ),
+            {
+                'approve': True,
+                'staff_note': 'Approved.',
+            },
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, 403)
+
+        refund.refresh_from_db()
+        self.assertEqual(refund.status, 'requested')
+
+
+    def test_staff_can_review_refund_through_api(self):
+        refund = self.create_requested_refund()
+        staff_user = self.create_staff_user()
+        self.client.force_authenticate(user=staff_user)
+
+        response = self.client.post(
+            reverse(
+                'staff-refund-review',
+                kwargs={'refund_id': refund.id},
+            ),
+            {
+                'approve': True,
+                'staff_note': 'Approved by staff.',
+            },
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, 200)
+
+        refund.refresh_from_db()
+        self.assertEqual(refund.status, 'approved')
+        self.assertEqual(refund.reviewed_by, staff_user)
+
+
+    def test_staff_can_list_refunds_through_api(self):
+        refund = self.create_requested_refund()
+        staff_user = self.create_staff_user()
+        self.client.force_authenticate(user=staff_user)
+
+        response = self.client.get(reverse('staff-refunds'))
+
+        self.assertEqual(response.status_code, 200)
+
+        returned_ids = {
+            item['id'] for item in response.data
+        }
+
+        self.assertIn(refund.id, returned_ids)
+
+
+    def test_staff_can_simulate_approved_refund_through_api(self):
+        refund = self.create_requested_refund()
+
+        staff_user = self.create_staff_user()
+        review_refund(
+            refund_id=refund.id,
+            staff_user=staff_user,
+            approve=True,
+        )
+
+        self.client.force_authenticate(user=staff_user)
+
+        response = self.client.post(
+            reverse(
+                'staff-refund-execute',
+                kwargs={'refund_id': refund.id},
+            ),
+            {},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, 200)
+
+        refund.refresh_from_db()
+        self.assertEqual(refund.status, 'simulated')
+        self.assertTrue(refund.gateway_response['simulated'])
+
+
+    def test_customer_cannot_execute_refund(self):
+        refund = self.create_requested_refund()
+        staff_user = self.create_staff_user()
+
+        review_refund(
+            refund_id=refund.id,
+            staff_user=staff_user,
+            approve=True,
+        )
+
+        self.client.force_authenticate(user=self.user)
+
+        response = self.client.post(
+            reverse(
+                'staff-refund-execute',
+                kwargs={'refund_id': refund.id},
+            ),
+            {},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, 403)
+
+        refund.refresh_from_db()
+        self.assertEqual(refund.status, 'approved')
