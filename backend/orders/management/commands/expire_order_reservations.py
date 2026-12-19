@@ -1,4 +1,6 @@
 
+from datetime import timedelta
+
 from django.core.management.base import BaseCommand
 from django.db import transaction
 from django.utils import timezone
@@ -7,11 +9,18 @@ from orders.models import Order
 from orders.services import restore_order_stock
 
 
+VERIFICATION_TIMEOUT = timedelta(minutes=10)
+
 UNRESOLVED_PAYMENT_STATUSES = [
     'pending',
     'processing',
     'initiation_unknown',
     'verification_unknown',
+]
+
+PAYMENT_SUCCESS_STATUSES = [
+    'succeeded',
+    'refund_required',
 ]
 
 
@@ -34,6 +43,7 @@ class Command(BaseCommand):
 
         expired_count = 0
         skipped_count = 0
+        manual_review_count = 0
 
         for order_id in expired_order_ids:
             with transaction.atomic():
@@ -57,28 +67,42 @@ class Command(BaseCommand):
 
                 payments = list(
                     order.payments.select_for_update()
-                    .filter(
-                        status__in=UNRESOLVED_PAYMENT_STATUSES,
-                    )
                     .order_by('id')
                 )
 
-                if payments:
-                    # A stale processing state is not proof of failure.
-                    # Convert it into a state that reconciliation can inspect.
-                    for payment in payments:
-                        if payment.status == 'processing':
+                if any(
+                    payment.status in PAYMENT_SUCCESS_STATUSES
+                    for payment in payments
+                ):
+                    manual_review_count += 1
+                    continue
+
+                unresolved_payments = [
+                    payment
+                    for payment in payments
+                    if payment.status in UNRESOLVED_PAYMENT_STATUSES
+                ]
+
+                if unresolved_payments:
+                    for payment in unresolved_payments:
+                        if (
+                            payment.status == 'processing'
+                            and payment.updated_at
+                            <= now - VERIFICATION_TIMEOUT
+                        ):
                             payment.status = (
                                 'verification_unknown'
                                 if payment.authority
                                 else 'initiation_unknown'
                             )
                             payment.verification_token = None
-                            payment.save(update_fields=[
-                                'status',
-                                'verification_token',
-                                'updated_at',
-                            ])
+                            payment.save(
+                                update_fields=[
+                                    'status',
+                                    'verification_token',
+                                    'updated_at',
+                                ]
+                            )
 
                     skipped_count += 1
                     continue
@@ -86,16 +110,19 @@ class Command(BaseCommand):
                 restore_order_stock(order)
 
                 order.status = 'cancelled'
-                order.save(update_fields=[
-                    'status',
-                    'updated_at',
-                ])
+                order.save(
+                    update_fields=[
+                        'status',
+                        'updated_at',
+                    ]
+                )
 
                 expired_count += 1
 
         self.stdout.write(
             self.style.SUCCESS(
                 f'Expired orders: {expired_count} | '
-                f'Skipped unresolved payments: {skipped_count}'
+                f'Skipped unresolved payments: {skipped_count} | '
+                f'Manual review required: {manual_review_count}'
             )
         )

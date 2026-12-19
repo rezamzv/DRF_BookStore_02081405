@@ -4,7 +4,11 @@ import requests
 from decimal import Decimal
 from unittest.mock import patch
 from datetime import timedelta
+from unittest.mock import patch
 
+from django.core.management import call_command
+from django.utils import timezone
+from datetime import timedelta
 from django.contrib.auth import get_user_model
 from django.urls import reverse
 from django.utils import timezone
@@ -771,3 +775,110 @@ class PaymentTests(APITestCase):
         self.assertIsNotNone(payment.paid_at)
 
         mock_verify.assert_called_once()
+
+    @patch(
+        'payments.management.commands.reconcile_payments.ZarinPalGateway.verify_payment' 
+        )
+    @patch(
+        'payments.management.commands.reconcile_payments.ZarinPalGateway.inquire_payment'
+    )
+    def test_reconciliation_successful_payment(
+        self,
+        mock_inquiry,
+        mock_verify,
+    ):
+        payment = self.create_callback_payment()
+        payment.status = 'verification_unknown'
+        payment.gateway_response = {'original': 'preserved'}
+        payment.save()
+
+        Payment.objects.filter(pk=payment.pk).update(
+            updated_at=timezone.now() - timedelta(minutes=5)
+        )
+
+        mock_inquiry.return_value = {
+            'data': {'code': 100},
+            'errors': [],
+        }
+
+        mock_verify.return_value = {
+            'data': {
+                'code': 100,
+                'ref_id': 987654321,
+                'amount': int(payment.amount),
+            },
+            'errors': [],
+        }
+
+        call_command('reconcile_payments')
+
+        payment.refresh_from_db()
+        self.order.refresh_from_db()
+
+        self.assertEqual(payment.status, 'succeeded')
+        self.assertEqual(payment.transaction_id, '987654321')
+        self.assertEqual(self.order.status, 'processing')
+        mock_inquiry.assert_called_once_with(payment.authority)
+        mock_verify.assert_called_once()
+
+
+    @patch(
+        'payments.management.commands.reconcile_payments.ZarinPalGateway.inquire_payment'
+    )
+    def test_reconciliation_unresolved_inquiry(
+        self,
+        mock_inquiry,
+    ):
+        payment = self.create_callback_payment()
+        payment.status = 'verification_unknown'
+        payment.gateway_response = {'original': 'preserved'}
+        payment.save()
+
+        Payment.objects.filter(pk=payment.pk).update(
+            updated_at=timezone.now() - timedelta(minutes=5)
+        )
+
+        mock_inquiry.return_value = {
+            'data': {'code': -1},
+            'errors': [],
+        }
+
+        call_command('reconcile_payments')
+
+        payment.refresh_from_db()
+
+        self.assertEqual(payment.status, 'verification_unknown')
+        self.assertEqual(
+            payment.gateway_response['original'],
+            'preserved',
+        )
+        self.assertEqual(
+            payment.gateway_response['reconciliation']['result'],
+            'unresolved',
+        )
+
+
+    @patch(
+        'payments.management.commands.reconcile_payments.ZarinPalGateway.inquire_payment'
+    )
+    def test_reconciliation_network_error(
+        self,
+        mock_inquiry,
+    ):
+        payment = self.create_callback_payment()
+        payment.status = 'verification_unknown'
+        payment.save()
+
+        Payment.objects.filter(pk=payment.pk).update(
+            updated_at=timezone.now() - timedelta(minutes=5)
+        )
+
+        mock_inquiry.side_effect = requests.ConnectionError(
+            'Gateway unavailable.'
+        )
+
+        call_command('reconcile_payments')
+
+        payment.refresh_from_db()
+
+        self.assertEqual(payment.status, 'verification_unknown')
