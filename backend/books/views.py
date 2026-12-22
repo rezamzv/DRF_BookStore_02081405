@@ -6,23 +6,42 @@ from .models import Book, Category
 from .serializers import BookSerializer, CategorySerializer
 from .permissions import IsStaffOrReadOnly
 from .pagination import BookPagination
+from django.db.models import Avg, Count, Q
 
+
+def get_book_queryset():
+    return (
+        Book.objects
+        .select_related(
+            'category',
+            'author',
+            'publisher',
+            'created_by',
+            'updated_by',
+        )
+        .prefetch_related(
+            'images',
+            'editions',
+        )
+        .annotate(
+            average_rating=Avg(
+                'reviews__rating',
+                filter=Q(reviews__status='approved'),
+            ),
+            review_count=Count(
+                'reviews',
+                filter=Q(reviews__status='approved'),
+                distinct=True,
+            ),
+        )
+    )
 # BOOK VIEWS
 from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework import generics, filters
 
 class BookListCreateView(generics.ListCreateAPIView):
 
-    queryset = Book.objects.select_related(
-        'category',
-        'author',
-        'publisher',
-        'created_by',
-        'updated_by'
-    ).prefetch_related(
-        'images',
-        'editions'
-    )
+    queryset = get_book_queryset()
 
     serializer_class = BookSerializer
     permission_classes = [IsStaffOrReadOnly]
@@ -68,11 +87,7 @@ class BookListCreateView(generics.ListCreateAPIView):
 
 class BookDetailView(generics.RetrieveUpdateDestroyAPIView):
 
-    queryset = Book.objects.select_related(
-        'category',
-        'created_by',
-        'updated_by'
-    )
+    queryset = get_book_queryset()
 
     serializer_class = BookSerializer
     permission_classes = [IsStaffOrReadOnly]

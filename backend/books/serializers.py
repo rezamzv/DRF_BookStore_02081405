@@ -78,6 +78,8 @@ class BookSerializer(serializers.ModelSerializer):
     author = AuthorSerializer(read_only=True)
     publisher = PublisherSerializer(read_only=True)
     images = BookImageSerializer(many=True, read_only=True)
+    average_rating = serializers.FloatField(read_only=True)
+    review_count = serializers.IntegerField(read_only=True)
     editions = BookEditionSerializer(
     many=True,
     read_only=True
@@ -129,6 +131,8 @@ class BookSerializer(serializers.ModelSerializer):
             'updated_by',
             'created_at',
             'updated_at',
+            'average_rating',
+            'review_count',
         ]
 
         read_only_fields = [

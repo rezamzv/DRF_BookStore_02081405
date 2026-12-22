@@ -56,6 +56,7 @@ INSTALLED_APPS = [
     'addresses',
     'shipping',
     'payments',
+    'reviews',
 ]
 
 MIDDLEWARE = [
