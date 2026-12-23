@@ -22,7 +22,11 @@ class CouponAdmin(admin.ModelAdmin):
     )
 
     search_fields = ('code',)
-    readonly_fields = ('created_at', 'updated_at')
+
+    readonly_fields = (
+        'created_at',
+        'updated_at',
+    )
 
 
 @admin.register(CouponUsage)
@@ -35,18 +39,30 @@ class CouponUsageAdmin(admin.ModelAdmin):
         'created_at',
     )
 
-    list_filter = ('status', 'coupon')
+    list_filter = (
+        'status',
+        'coupon',
+    )
+
     search_fields = (
         'coupon__code',
         'user__email',
         'order__order_number',
     )
 
-    readonly_fields = (
+    list_select_related = (
         'coupon',
         'user',
         'order',
-        'status',
-        'created_at',
-        'updated_at',
     )
+
+    readonly_fields = tuple(
+        field.name
+        for field in CouponUsage._meta.concrete_fields
+    )
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False

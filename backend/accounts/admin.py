@@ -1,3 +1,4 @@
+
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin
 
@@ -86,7 +87,6 @@ class CustomUserAdmin(UserAdmin):
     add_fieldsets = (
         (None, {
             'classes': ('wide',),
-
             'fields': (
                 'email',
                 'first_name',
@@ -98,3 +98,33 @@ class CustomUserAdmin(UserAdmin):
             ),
         }),
     )
+
+    def get_readonly_fields(self, request, obj=None):
+        readonly = list(super().get_readonly_fields(request, obj))
+
+        if not request.user.is_superuser:
+            readonly.extend((
+                'is_staff',
+                'is_superuser',
+                'groups',
+                'user_permissions',
+            ))
+
+        return tuple(readonly)
+
+    def has_add_permission(self, request):
+        return request.user.is_superuser
+
+    def has_delete_permission(self, request, obj=None):
+        return request.user.is_superuser
+
+    def get_queryset(self, request):
+        queryset = super().get_queryset(request)
+
+        if request.user.is_superuser:
+            return queryset
+
+        return queryset.filter(
+            is_superuser=False,
+            is_staff=False,
+        )

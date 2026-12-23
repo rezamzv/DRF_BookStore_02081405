@@ -1,3 +1,4 @@
+
 from django.contrib import admin
 
 from .models import Payment, Refund
@@ -28,13 +29,23 @@ class PaymentAdmin(admin.ModelAdmin):
         'order__id',
     )
 
-    readonly_fields = (
-        'reference',
-        'created_at',
-        'updated_at',
-        'paid_at',
-        'gateway_response',
+    list_select_related = (
+        'order',
     )
+
+    def get_readonly_fields(self, request, obj=None):
+        if obj:
+            return tuple(
+                field.name
+                for field in self.model._meta.concrete_fields
+            )
+        return ()
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 
 @admin.register(Refund)
@@ -64,10 +75,22 @@ class RefundAdmin(admin.ModelAdmin):
         'provider_refund_id',
     )
 
-    readonly_fields = (
-        'reference',
-        'created_at',
-        'updated_at',
-        'processed_at',
-        'gateway_response',
+    list_select_related = (
+        'payment',
+        'requested_by',
+        'reviewed_by',
     )
+
+    def get_readonly_fields(self, request, obj=None):
+        if obj:
+            return tuple(
+                field.name
+                for field in self.model._meta.concrete_fields
+            )
+        return ()
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False

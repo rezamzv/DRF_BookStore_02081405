@@ -31,14 +31,29 @@ class ReviewAdmin(admin.ModelAdmin):
         'comment',
     )
 
-    readonly_fields = (
-        'created_at',
-        'updated_at',
-        'is_verified_purchase',
-    )
-
     list_select_related = (
         'book',
         'user',
         'moderated_by',
     )
+
+    def get_readonly_fields(self, request, obj=None):
+        if obj:
+            return tuple(
+                field.name
+                for field in self.model._meta.concrete_fields
+                if field.name != 'status'
+            )
+        return ()
+
+    def save_model(self, request, obj, form, change):
+        if change and 'status' in form.changed_data:
+            obj.moderated_by = request.user
+
+        super().save_model(request, obj, form, change)
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
