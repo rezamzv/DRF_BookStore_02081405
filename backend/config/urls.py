@@ -33,10 +33,12 @@ urlpatterns = [
     path('api/payments/', include('payments.urls')),
     path('api/reviews/', include('reviews.urls')),
     
-    path('__debug__/', include('debug_toolbar.urls')),
 
 ]
-
+if settings.DEBUG:
+    urlpatterns += [
+        path('__debug__/', include('debug_toolbar.urls')),
+    ]
 if settings.DEBUG:
     urlpatterns += static(
         settings.MEDIA_URL,

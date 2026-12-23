@@ -1,21 +1,32 @@
-
 from django.contrib import admin
 
 from .models import Book, Category, Author, Publisher, BookImage, BookEdition
 
 
+class BookImageInline(admin.TabularInline):
+    model = BookImage
+    extra = 1
+
+
+class BookEditionInline(admin.TabularInline):
+    model = BookEdition
+    extra = 1
+
+
 @admin.register(Category)
 class CategoryAdmin(admin.ModelAdmin):
-
     list_display = ['id', 'name', 'slug']
     search_fields = ['name']
-    prepopulated_fields = {
-        'slug': ('name',)
-    }
+    prepopulated_fields = {'slug': ('name',)}
 
 
 @admin.register(Book)
 class BookAdmin(admin.ModelAdmin):
+
+    inlines = [
+        BookImageInline,
+        BookEditionInline,
+    ]
 
     list_display = [
         'id',
@@ -37,7 +48,9 @@ class BookAdmin(admin.ModelAdmin):
 
     search_fields = [
         'title',
-        'author',
+        'author__first_name',
+        'author__last_name',
+        'publisher__name',
     ]
 
     readonly_fields = [
@@ -48,13 +61,13 @@ class BookAdmin(admin.ModelAdmin):
     ]
 
     def save_model(self, request, obj, form, change):
-
         if change:
             obj.updated_by = request.user
         else:
             obj.created_by = request.user
 
         super().save_model(request, obj, form, change)
+
 
 @admin.register(Author)
 class AuthorAdmin(admin.ModelAdmin):
@@ -68,32 +81,7 @@ class PublisherAdmin(admin.ModelAdmin):
     search_fields = ['name', 'country']
 
 
-class BookImageInline(admin.TabularInline):
-    model = BookImage
-    extra = 1
-
-
 @admin.register(BookImage)
 class BookImageAdmin(admin.ModelAdmin):
-    list_display = [
-        'id',
-        'book',
-        'is_primary',
-        'display_order',
-    ]
-
+    list_display = ['id', 'book', 'is_primary', 'display_order']
     list_filter = ['is_primary']
-
-
-class BookEditionInline(admin.TabularInline):
-    model = BookEdition
-    extra = 1
-
-
-
-
-
-inlines = [
-    BookImageInline,
-    BookEditionInline,
-]
