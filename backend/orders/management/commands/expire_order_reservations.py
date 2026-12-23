@@ -7,6 +7,7 @@ from django.utils import timezone
 
 from orders.models import Order
 from orders.services import restore_order_stock
+from coupons.services import release_order_coupon_usage
 
 
 VERIFICATION_TIMEOUT = timedelta(minutes=10)
@@ -107,8 +108,13 @@ class Command(BaseCommand):
                     skipped_count += 1
                     continue
 
+                # Restore reserved inventory.
                 restore_order_stock(order)
 
+                # Release the coupon reservation.
+                release_order_coupon_usage(order)
+
+                # Cancel the expired order.
                 order.status = 'cancelled'
                 order.save(
                     update_fields=[

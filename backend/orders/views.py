@@ -1,5 +1,7 @@
-from decimal import Decimal
+
 from datetime import timedelta
+from decimal import Decimal
+
 from django.db import transaction
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -13,6 +15,12 @@ from rest_framework.views import APIView
 from addresses.models import Address
 from books.models import BookEdition
 from cart.models import Cart, CartItem
+from coupons.models import CouponUsage
+from coupons.models import Coupon, CouponUsage
+from coupons.services import (
+    calculate_coupon_discount,
+    release_order_coupon_usage,
+)
 from shipping.models import ShippingMethod
 
 from .models import Order, OrderItem
@@ -31,10 +39,8 @@ def _check_order_can_be_cancelled(order):
             'payment': (
                 'This order has an active payment. '
                 'Complete or cancel the payment before cancelling the order.'
-            )
+            ),
         })
-
-
 
 
 class CheckoutView(APIView):
@@ -42,12 +48,11 @@ class CheckoutView(APIView):
 
     @transaction.atomic
     def post(self, request):
-
         address_id = request.data.get('address_id')
 
         if not address_id:
             raise ValidationError({
-                'address_id': 'Please select a shipping address.'
+                'address_id': 'Please select a shipping address.',
             })
 
         shipping_address = get_object_or_404(
@@ -60,7 +65,7 @@ class CheckoutView(APIView):
 
         if not shipping_method_id:
             raise ValidationError({
-                'shipping_method_id': 'Please select a shipping method.'
+                'shipping_method_id': 'Please select a shipping method.',
             })
 
         shipping_method = get_object_or_404(
@@ -69,7 +74,6 @@ class CheckoutView(APIView):
             is_active=True,
         )
 
-        # Lock the cart to prevent simultaneous checkouts.
         cart = get_object_or_404(
             Cart.objects.select_for_update(),
             user=request.user,
@@ -84,33 +88,29 @@ class CheckoutView(APIView):
 
         if not cart_items:
             raise ValidationError({
-                'cart': 'Your cart is empty.'
+                'cart': 'Your cart is empty.',
             })
 
-        # Lock all editions in a consistent order.
         editions = {
             edition.id: edition
             for edition in BookEdition.objects.select_for_update()
-            .filter(
-                id__in=[item.edition_id for item in cart_items]
-            )
+            .filter(id__in=[item.edition_id for item in cart_items])
             .order_by('id')
         }
 
         subtotal = Decimal('0.00')
 
-        # Validate all items before deducting any stock.
         for item in cart_items:
             edition = editions.get(item.edition_id)
 
             if edition is None:
                 raise ValidationError({
-                    'cart': 'An item in your cart no longer exists.'
+                    'cart': 'An item in your cart no longer exists.',
                 })
 
             if not edition.is_available:
                 raise ValidationError({
-                    'edition': f'{edition.book.title} is unavailable.'
+                    'edition': f'{edition.book.title} is unavailable.',
                 })
 
             if item.quantity > edition.stock_quantity:
@@ -118,17 +118,30 @@ class CheckoutView(APIView):
                     'quantity': (
                         f'Insufficient stock for {edition.book.title}. '
                         f'Available: {edition.stock_quantity}.'
-                    )
+                    ),
                 })
 
             subtotal += edition.price * item.quantity
 
+        coupon = None
+        coupon_discount = Decimal('0.00')
+
+        if cart.coupon_id:
+            coupon = Coupon.objects.select_for_update().get(
+                pk=cart.coupon_id
+            )
+
+            coupon_discount = calculate_coupon_discount(
+                coupon,
+                request.user,
+                subtotal,
+            )
+
         shipping_cost = shipping_method.cost
-        total = subtotal + shipping_cost
+        total = subtotal - coupon_discount + shipping_cost
 
         order = Order.objects.create(
             user=request.user,
-
             shipping_address=shipping_address,
             shipping_full_name=shipping_address.full_name,
             shipping_phone_number=shipping_address.phone_number,
@@ -140,16 +153,17 @@ class CheckoutView(APIView):
             shipping_country=shipping_address.country,
             shipping_method=shipping_method,
             shipping_method_name=shipping_method.name,
-            
             reservation_expires_at=timezone.now() + timedelta(minutes=30),
             subtotal=subtotal,
+            coupon=coupon,
+            coupon_code=coupon.code if coupon else '',
+            discount_amount=coupon_discount,
             shipping_cost=shipping_cost,
             total=total,
             status='pending',
             stock_deducted=True,
         )
 
-        # Create order items and reserve stock.
         for item in cart_items:
             edition = editions[item.edition_id]
 
@@ -166,8 +180,19 @@ class CheckoutView(APIView):
             edition.stock_quantity -= item.quantity
             edition.save(update_fields=['stock_quantity'])
 
-        # Clear the cart only after successful order creation.
+        if coupon:
+            CouponUsage.objects.create(
+                coupon=coupon,
+                user=request.user,
+                order=order,
+                status='reserved',
+            )
+
         CartItem.objects.filter(cart=cart).delete()
+
+        if cart.coupon_id:
+            cart.coupon = None
+            cart.save(update_fields=['coupon', 'updated_at'])
 
         return Response(
             {
@@ -208,7 +233,6 @@ class CancelOrderView(APIView):
 
     @transaction.atomic
     def post(self, request, order_number):
-
         order = get_object_or_404(
             Order.objects.select_for_update(),
             user=request.user,
@@ -217,12 +241,13 @@ class CancelOrderView(APIView):
 
         if order.status != 'pending':
             raise ValidationError({
-                'status': 'Only pending orders can be cancelled.'
+                'status': 'Only pending orders can be cancelled.',
             })
 
         _check_order_can_be_cancelled(order)
 
         restore_order_stock(order)
+        release_order_coupon_usage(order)
 
         order.status = 'cancelled'
         order.save(update_fields=['status', 'updated_at'])
@@ -241,7 +266,6 @@ class UpdateOrderStatusView(APIView):
 
     @transaction.atomic
     def patch(self, request, order_number):
-
         if not request.user.is_staff:
             return Response(
                 {'detail': 'Staff access required.'},
@@ -268,12 +292,13 @@ class UpdateOrderStatusView(APIView):
 
         if new_status == 'cancelled' and order.status != 'pending':
             raise ValidationError({
-                'status': 'Only pending orders can be cancelled.'
+                'status': 'Only pending orders can be cancelled.',
             })
 
         if new_status == 'cancelled':
             _check_order_can_be_cancelled(order)
-            _restore_order_stock(order)
+            restore_order_stock(order)
+            release_order_coupon_usage(order)
 
         serializer.save()
 

@@ -3,6 +3,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from orders.models import Order
+from coupons.services import redeem_order_coupon_usage
 
 from .models import Payment
 
@@ -12,7 +13,7 @@ def finalize_successful_payment(
     gateway_response,
     verification_token=None,
     allowed_statuses=None,
-):
+    ):
     allowed_statuses = allowed_statuses or [
         'processing',
         'verification_unknown',
@@ -81,5 +82,5 @@ def finalize_successful_payment(
         if order.status == 'pending':
             order.status = 'processing'
             order.save(update_fields=['status', 'updated_at'])
-
+            redeem_order_coupon_usage(order)
         return True, 'succeeded'
