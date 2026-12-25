@@ -49,8 +49,9 @@ INSTALLED_APPS = [
     'payments',
     'reviews',
     'coupons',
-    'notifications'
-]
+    'notifications',
+    'analytics.apps.AnalyticsConfig',
+    ]
 
 MIDDLEWARE = [
     'corsheaders.middleware.CorsMiddleware',
