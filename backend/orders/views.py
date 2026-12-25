@@ -15,12 +15,13 @@ from rest_framework.views import APIView
 from addresses.models import Address
 from books.models import BookEdition
 from cart.models import Cart, CartItem
-from coupons.models import CouponUsage
 from coupons.models import Coupon, CouponUsage
 from coupons.services import (
     calculate_coupon_discount,
     release_order_coupon_usage,
 )
+from notifications.models import Notification
+from notifications.utils import notify_user
 from shipping.models import ShippingMethod
 
 from .models import Order, OrderItem
@@ -41,6 +42,19 @@ def _check_order_can_be_cancelled(order):
                 'Complete or cancel the payment before cancelling the order.'
             ),
         })
+
+
+def _notify_order_event(order, *, title, message, event):
+    notify_user(
+        user=order.user,
+        notification_type=Notification.NotificationType.ORDER,
+        title=title,
+        message=message,
+        metadata={
+            'event': event,
+            'order_number': order.order_number,
+        },
+    )
 
 
 class CheckoutView(APIView):
@@ -194,6 +208,16 @@ class CheckoutView(APIView):
             cart.coupon = None
             cart.save(update_fields=['coupon', 'updated_at'])
 
+        _notify_order_event(
+            order,
+            title="Order placed",
+            message=(
+                f"Your order {order.order_number} has been created. "
+                "Please complete payment before the inventory reservation expires."
+            ),
+            event="order_created",
+        )
+
         return Response(
             {
                 'message': 'Order created successfully.',
@@ -252,6 +276,16 @@ class CancelOrderView(APIView):
         order.status = 'cancelled'
         order.save(update_fields=['status', 'updated_at'])
 
+        _notify_order_event(
+            order,
+            title="Order cancelled",
+            message=(
+                f"Your order {order.order_number} has been cancelled. "
+                "Any reserved inventory has been released."
+            ),
+            event="order_cancelled",
+        )
+
         return Response(
             {
                 'message': 'Order cancelled successfully.',
@@ -277,6 +311,8 @@ class UpdateOrderStatusView(APIView):
             order_number=order_number,
         )
 
+        old_status = order.status
+
         serializer = UpdateOrderStatusSerializer(
             order,
             data=request.data,
@@ -301,6 +337,17 @@ class UpdateOrderStatusView(APIView):
             release_order_coupon_usage(order)
 
         serializer.save()
+
+        if order.status != old_status:
+            _notify_order_event(
+                order,
+                title="Order status updated",
+                message=(
+                    f"Your order {order.order_number} status has changed "
+                    f"from '{old_status}' to '{order.status}'."
+                ),
+                event="order_status_changed",
+            )
 
         return Response(
             {

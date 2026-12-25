@@ -2,6 +2,8 @@
 from django.db import transaction
 from django.utils import timezone
 
+from notifications.models import Notification
+from notifications.utils import notify_user
 from orders.models import Order
 from coupons.services import redeem_order_coupon_usage
 
@@ -13,7 +15,7 @@ def finalize_successful_payment(
     gateway_response,
     verification_token=None,
     allowed_statuses=None,
-    ):
+):
     allowed_statuses = allowed_statuses or [
         'processing',
         'verification_unknown',
@@ -39,6 +41,7 @@ def finalize_successful_payment(
             pk=payment_id,
         )
 
+        # Idempotency: don't notify again for an already-finalized payment.
         if payment.status in ['succeeded', 'refund_required']:
             return True, payment.status
 
@@ -58,6 +61,7 @@ def finalize_successful_payment(
 
         if order.status == 'cancelled' or not order.stock_deducted:
             payment.status = 'refund_required'
+
             payment.save(update_fields=[
                 'status',
                 'transaction_id',
@@ -67,9 +71,26 @@ def finalize_successful_payment(
                 'updated_at',
             ])
 
+            notify_user(
+                user=order.user,
+                notification_type=Notification.NotificationType.REFUND,
+                title="Refund required",
+                message=(
+                    f"Payment for order {order.order_number} was received, "
+                    "but the order cannot be fulfilled. A refund is required."
+                ),
+                metadata={
+                    'event': 'refund_required',
+                    'order_number': order.order_number,
+                    'payment_id': payment.pk,
+                    'transaction_id': str(ref_id),
+                },
+            )
+
             return True, 'refund_required'
 
         payment.status = 'succeeded'
+
         payment.save(update_fields=[
             'status',
             'transaction_id',
@@ -83,4 +104,21 @@ def finalize_successful_payment(
             order.status = 'processing'
             order.save(update_fields=['status', 'updated_at'])
             redeem_order_coupon_usage(order)
+
+        notify_user(
+            user=order.user,
+            notification_type=Notification.NotificationType.PAYMENT,
+            title="Payment successful",
+            message=(
+                f"Your payment for order {order.order_number} "
+                "was successfully verified."
+            ),
+            metadata={
+                'event': 'payment_succeeded',
+                'order_number': order.order_number,
+                'payment_id': payment.pk,
+                'transaction_id': str(ref_id),
+            },
+        )
+
         return True, 'succeeded'

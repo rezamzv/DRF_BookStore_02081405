@@ -1,0 +1,8 @@
+
+{{ notification.title }}
+
+Hello {{ user.first_name|default:user.email }},
+
+{{ notification.message }}
+
+Bookstore Notification System

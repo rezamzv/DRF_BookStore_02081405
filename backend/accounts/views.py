@@ -1,3 +1,6 @@
+
+import logging
+
 from django.conf import settings
 from django.contrib.auth.tokens import default_token_generator
 from django.core.mail import send_mail
@@ -13,6 +16,9 @@ from rest_framework.response import Response
 from rest_framework_simplejwt.views import TokenObtainPairView
 from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.exceptions import TokenError
+
+from notifications.models import Notification
+from notifications.utils import notify_user
 
 from .models import CustomUser
 from .serializers import (
@@ -31,6 +37,9 @@ from .throttles import (
 )
 
 
+logger = logging.getLogger(__name__)
+
+
 # ==========================================
 # REGISTER
 # ==========================================
@@ -42,16 +51,24 @@ class RegisterView(APIView):
 
     def post(self, request):
 
-        serializer = RegisterSerializer(
-            data=request.data
-        )
-
+        serializer = RegisterSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
         user = serializer.save()
 
+        notify_user(
+            user=user,
+            notification_type=Notification.NotificationType.ACCOUNT,
+            title="Welcome to BookStore",
+            message=(
+                "Your BookStore account has been created successfully. "
+                "Please verify your email address to access your account."
+            ),
+            metadata={
+                "event": "account_registered",
+            },
+        )
 
-        # Generate verification token
         token = EmailVerificationToken.generate(user)
 
         verification_url = (
@@ -59,7 +76,6 @@ class RegisterView(APIView):
             f'?token={token}'
         )
 
-        # Send verification email
         try:
             send_mail(
                 subject='Verify your BookStore account',
@@ -77,6 +93,10 @@ class RegisterView(APIView):
             email_sent = True
 
         except Exception:
+            logger.exception(
+                "Verification email failed for user %s",
+                user.pk,
+            )
             email_sent = False
 
         return Response(
@@ -91,7 +111,6 @@ class RegisterView(APIView):
             },
             status=status.HTTP_201_CREATED
         )
-
 
 
 # ==========================================
@@ -126,7 +145,6 @@ class LogoutView(APIView):
         try:
             token = RefreshToken(refresh_token)
 
-            # Make sure the token belongs to this user
             if str(token['user_id']) != str(request.user.pk):
                 return Response(
                     {'error': 'Invalid refresh token.'},
@@ -146,6 +164,7 @@ class LogoutView(APIView):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
+
 # ==========================================
 # USER PROFILE
 # ==========================================
@@ -156,7 +175,6 @@ class ProfileView(RetrieveUpdateAPIView):
     permission_classes = [IsAuthenticated]
 
     def get_object(self):
-
         return self.request.user
 
 
@@ -176,8 +194,20 @@ class ChangePasswordView(APIView):
         )
 
         serializer.is_valid(raise_exception=True)
-
         serializer.save()
+
+        notify_user(
+            user=request.user,
+            notification_type=Notification.NotificationType.ACCOUNT,
+            title="Password changed",
+            message=(
+                "Your BookStore account password was changed successfully. "
+                "If you did not make this change, contact support."
+            ),
+            metadata={
+                "event": "password_changed",
+            },
+        )
 
         return Response(
             {
@@ -229,8 +259,20 @@ class VerifyEmailView(APIView):
             )
 
         user.is_email_verified = True
-
         user.save(update_fields=['is_email_verified'])
+
+        notify_user(
+            user=user,
+            notification_type=Notification.NotificationType.ACCOUNT,
+            title="Email verified",
+            message=(
+                "Your email address has been verified successfully. "
+                "Your BookStore account is now ready to use."
+            ),
+            metadata={
+                "event": "email_verified",
+            },
+        )
 
         return Response(
             {'message': 'Email verified successfully.'},
@@ -261,7 +303,6 @@ class ResendVerificationView(APIView):
             email__iexact=email
         ).first()
 
-        # Generic response prevents email enumeration
         if user and not user.is_email_verified:
 
             token = EmailVerificationToken.generate(user)
@@ -271,13 +312,19 @@ class ResendVerificationView(APIView):
                 f'?token={token}'
             )
 
-            send_mail(
-                'Verify your BookStore account',
-                f'Verify your email:\n{verification_url}',
-                settings.DEFAULT_FROM_EMAIL,
-                [user.email],
-                fail_silently=False,
-            )
+            try:
+                send_mail(
+                    'Verify your BookStore account',
+                    f'Verify your email:\n{verification_url}',
+                    settings.DEFAULT_FROM_EMAIL,
+                    [user.email],
+                    fail_silently=False,
+                )
+            except Exception:
+                logger.exception(
+                    "Resending verification email failed for user %s",
+                    user.pk,
+                )
 
         return Response(
             {
@@ -314,7 +361,6 @@ class PasswordResetRequestView(APIView):
             is_active=True
         ).first()
 
-        # Don't reveal whether an email exists
         if user:
 
             uid = urlsafe_base64_encode(
@@ -328,21 +374,23 @@ class PasswordResetRequestView(APIView):
                 f'?uid={uid}&token={token}'
             )
 
-            send_mail(
-                subject='BookStore password reset',
-
-                message=(
-                    f'Hello {user.first_name},\n\n'
-                    f'Reset your password using this link:\n'
-                    f'{reset_url}'
-                ),
-
-                from_email=settings.DEFAULT_FROM_EMAIL,
-
-                recipient_list=[user.email],
-
-                fail_silently=False,
-            )
+            try:
+                send_mail(
+                    subject='BookStore password reset',
+                    message=(
+                        f'Hello {user.first_name},\n\n'
+                        f'Reset your password using this link:\n'
+                        f'{reset_url}'
+                    ),
+                    from_email=settings.DEFAULT_FROM_EMAIL,
+                    recipient_list=[user.email],
+                    fail_silently=False,
+                )
+            except Exception:
+                logger.exception(
+                    "Password reset email failed for user %s",
+                    user.pk,
+                )
 
         return Response(
             {
@@ -371,7 +419,6 @@ class PasswordResetConfirmView(APIView):
         )
 
         serializer.is_valid(raise_exception=True)
-
         serializer.save()
 
         return Response(

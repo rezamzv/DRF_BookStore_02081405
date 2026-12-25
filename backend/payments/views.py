@@ -14,6 +14,8 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from notifications.models import Notification
+from notifications.utils import notify_user
 from orders.models import Order
 
 from .models import Payment
@@ -24,8 +26,30 @@ from .serializers import (
 from .services import finalize_successful_payment
 from .zarinpal import ZarinPalGateway
 
+
 INITIATION_TIMEOUT = timedelta(minutes=2)
 VERIFICATION_TIMEOUT = timedelta(minutes=10)
+
+
+def _notify_payment_event(
+    payment,
+    *,
+    title,
+    message,
+    event,
+    notification_type=Notification.NotificationType.PAYMENT,
+):
+    notify_user(
+        user=payment.order.user,
+        notification_type=notification_type,
+        title=title,
+        message=message,
+        metadata={
+            'event': event,
+            'order_number': payment.order.order_number,
+            'payment_id': payment.pk,
+        },
+    )
 
 
 class InitiatePaymentView(APIView):
@@ -271,6 +295,17 @@ class InitiatePaymentView(APIView):
                     'updated_at',
                 ])
 
+                _notify_payment_event(
+                    payment,
+                    title="Payment initiation failed",
+                    message=(
+                        f"The payment request for order "
+                        f"{order.order_number} was rejected by the payment "
+                        "gateway. You can try initiating payment again."
+                    ),
+                    event="payment_initiation_failed",
+                )
+
                 return Response(
                     {
                         'detail': 'ZarinPal rejected the payment request.',
@@ -496,6 +531,22 @@ class ZarinPalCallbackView(APIView):
                 {'detail': 'Payment state changed during verification.'},
                 status=status.HTTP_409_CONFLICT,
             )
+
+        failed_payment = Payment.objects.select_related(
+            'order',
+            'order__user',
+        ).get(pk=payment_id)
+
+        _notify_payment_event(
+            failed_payment,
+            title="Payment verification failed",
+            message=(
+                f"The payment for order {failed_payment.order.order_number} "
+                "could not be verified. You can try again if the order "
+                "is still awaiting payment."
+            ),
+            event="payment_verification_failed",
+        )
 
         return Response(
             {'detail': 'Payment verification failed.'},
